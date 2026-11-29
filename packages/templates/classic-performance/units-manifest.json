@@ -348,7 +348,35 @@
           "id": "presenter",
           "type": "talk"
         }
-      ]
+      ],
+      "source": {
+        "start": 0,
+        "end": 15.466
+      },
+      "cues": [
+        {
+          "id": "container",
+          "at": 4.52,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "proof",
+          "at": 8.566,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "response",
+          "at": 13.2,
+          "kind": "semantic",
+          "required": true
+        }
+      ],
+      "semanticUse": {
+        "purpose": "主张→方法容器→三对象分发→证据→回应",
+        "avoid": "Keyword similarity alone is insufficient. Each phase needs a real assertion, evidence or consequence in the new narration."
+      }
     },
     {
       "id": "evidence-focus",
@@ -609,7 +637,35 @@
           "id": "presenter",
           "type": "talk"
         }
-      ]
+      ],
+      "source": {
+        "start": 68.6,
+        "end": 84.3
+      },
+      "cues": [
+        {
+          "id": "overview",
+          "at": 69.2,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "result",
+          "at": 74.966,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "focus",
+          "at": 78.133,
+          "kind": "semantic",
+          "required": true
+        }
+      ],
+      "semanticUse": {
+        "purpose": "真实证据播放→三项聚焦→结论",
+        "avoid": "Keyword similarity alone is insufficient. Each phase needs a real assertion, evidence or consequence in the new narration."
+      }
     },
     {
       "id": "decompose-and-consolidate",
@@ -957,7 +1013,36 @@
           "id": "presenter",
           "type": "talk"
         }
-      ]
+      ],
+      "source": {
+        "start": 84.3,
+        "end": 101.666
+      },
+      "cues": [
+        {
+          "id": "concept",
+          "at": 86.533,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "decompose",
+          "at": 89.966,
+          "kind": "semantic",
+          "required": true
+        },
+        {
+          "id": "result",
+          "at": 98.5,
+          "kind": "semantic",
+          "required": true
+        }
+      ],
+      "semanticUse": {
+        "purpose": "关键词冲击→三项演示→分解归档→方法容器",
+        "avoid": "Keyword similarity alone is insufficient. Each phase needs a real assertion, evidence or consequence in the new narration."
+      }
     }
-  ]
+  ],
+  "requireMotionWindows": true
 }

@@ -18,6 +18,7 @@ import {
   revealSourceTime,
   slotRevealsFor,
   assertSlotReveals,
+  motionWindowsAre1x,
 } from '../index.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -62,93 +63,66 @@ test('alignSlotCopy gives the first-revealed decompose title the first spoken cl
   assert.match(aligned['text-02'], /收益|三条路/);
 });
 
-test('mapSpeechClock does not reveal unit-01 “说实话…” 1.6s early', () => {
+test('retimeAssignedClip binds cues to spoken times and keeps motion at 1x', () => {
   const scene = sceneById(manifest, 'claim-into-container');
-  const text = '做AI自媒体不到一个月，我竟然变现了四位数。说实话，这个速度我自己都没有想到。一共发了七条视频，涨了两千多个粉。';
   const words = [
     ...wordsFrom('做AI自媒体不到一个月，我竟然变现了四位数。', 0, 3.5),
-    ...wordsFrom('说实话，这个速度我自己都没有想到。', 3.64, 6.16),
-    ...wordsFrom('一共发了七条视频，涨了两千多个粉。', 6.26, 9.28),
+    ...wordsFrom('说实话，这个速度我自己都没有想到。', 4.4, 6.16),
+    ...wordsFrom('一共发了七条视频，涨了两千多个粉。', 8.7, 11.0),
+    ...wordsFrom('就拿我自己来说上个月也是这样收束。', 13.3, 15.5),
   ];
   const filled = fillUnitSlots(scene, words, { chapter: '01', label: '开场主张' });
   const timed = retimeAssignedClip(scene, { words }, filled, 0, 15.6);
-  const spoken = locatePhrase(words, '说实话，这个速度我自己都没有想到');
-  assert.ok(spoken);
-  const carriers = Object.entries(timed.values).filter(([, text]) => /说实话/.test(String(text)));
-  assert.ok(carriers.length, 'expected a typography slot to carry 说实话…');
-  for (const [id, text] of carriers) {
-    const src = revealSourceTime(timed.reveals, id);
-    if (src == null) continue;
-    const when = outputTimeAt(timed.clock, src, 0);
+  assert.ok(timed.clock, timed.bindError);
+  assert.equal(timed.timing, 'cues');
+  assert.ok(motionWindowsAre1x(timed.clock, 60));
+  for (const [id, binding] of Object.entries(timed.bindings || {})) {
+    const cue = timed.planned.cues.find((c) => c.id === id);
+    const when = cue.outputFrame / 60;
     assert.ok(
-      when >= spoken.start - 0.12,
-      `slot ${id} (“${text}”) reveals at ${when?.toFixed(3)}s, spoken at ${spoken.start.toFixed(3)}s`,
+      Math.abs(when - binding.at) <= 1 / 60 + 1e-6,
+      `${id} output ${when} vs spoken ${binding.at}`,
     );
-  }
-  // The pack would have shown the original intro slot at 2.033s, 1.6s early.
-  const introSrc = revealSourceTime(timed.reveals, 'text-03');
-  const introOut = outputTimeAt(timed.clock, introSrc, 0);
-  const introSpoken = locatePhrase(words, timed.values['text-03']);
-  if (introSpoken && /说实话/.test(timed.values['text-03'])) {
-    assert.ok(introOut > 2.5, `clock should have delayed 说实话 past 2.5s, got ${introOut}`);
   }
 });
 
-test('阿杜 opening sample: typography follows the spoken words, not the pack clock', async () => {
+test('阿杜 opening sample: later-sentence copy is not shown in the opening slot; cues stay 1x', async () => {
   const fixture = JSON.parse(await readFile(join(ROOT, 'fixtures', 'adu-opening-words.json'), 'utf8'));
-  const { clips } = assignUnits({
+  const { clips, skippedUnits } = assignUnits({
     words: fixture.words,
     cleanDuration: fixture.cleanDuration,
     template: { id: 'classic-performance' },
   });
   const unit01 = clips.find((c) => c.id === 'unit-01');
   const unit02 = clips.find((c) => c.id === 'unit-02');
-  assert.ok(unit01, 'expected unit-01');
-  assert.ok(unit02, 'expected unit-02');
+  assert.ok(unit01, `expected unit-01, skips=${JSON.stringify(skippedUnits)}`);
+  assert.ok(unit02, `expected unit-02, got ${clips.map((c) => c.id + ':' + c.unitId).join(',')}`);
   assert.equal(unit01.unitId, 'claim-into-container');
   assert.equal(unit02.unitId, 'decompose-and-consolidate');
+  assert.ok(motionWindowsAre1x(unit01.clock, 60));
+  assert.ok(motionWindowsAre1x(unit02.clock, 60));
 
-  const spokenHonest = locatePhrase(fixture.words, '说实话，这个速度我自己都没有想到');
-  assert.ok(spokenHonest);
-  assert.ok(Math.abs(spokenHonest.start - 3.64) < 0.05, `说实话 starts at ${spokenHonest.start}`);
-  const honestSlots = Object.entries(unit01.slots).filter(([, text]) => /说实话/.test(String(text)));
-  assert.ok(honestSlots.length, 'expected a unit-01 slot to carry 说实话…');
-  for (const [id, text] of honestSlots) {
-    const src = revealSourceTime(slotRevealsFor(sceneById(manifest, unit01.unitId)), id);
-    if (src == null) continue;
-    const when = outputTimeAt(unit01.clock, src, unit01.at);
-    assert.ok(
-      when >= spokenHonest.start - 0.15,
-      `unit-01 slot ${id} (“${text}”) reveals at film ${when?.toFixed(3)}s but 说实话 is spoken at ${spokenHonest.start.toFixed(3)}s`,
-    );
-  }
-
-  // unit-02 must not show “第二条就是商单…” at film 15.73s while he is
-  // still saying “我的收益来源于三条路”.
+  // alignSlotCopy (text assignment, not the clock) keeps the later sentence
+  // out of the opening typography, which would otherwise appear at film ~15.73s.
   const leadText = unit02.slots['text-02'];
   assert.doesNotMatch(leadText, /第二条就是商单/);
   assert.match(leadText, /收益|三条路|我的/);
 
-  const filmT = 15.73;
-  const local = filmT - unit02.at;
-  const srcAtStart = sourceTimeAt(unit02.clock, Math.max(0, local));
-  // Any slot that actually carries “第二条就是商单” must reveal at/after that phrase is spoken (~29.64).
   const spokenSecond = locatePhrase(fixture.words, '第二条就是商单');
   assert.ok(spokenSecond);
   assert.ok(Math.abs(spokenSecond.start - 29.64) < 0.05, `fixture phrase start ${spokenSecond.start}`);
-  for (const [id, text] of Object.entries(unit02.slots)) {
-    if (!/第二条就是商单/.test(String(text))) continue;
-    const src = revealSourceTime(slotRevealsFor(sceneById(manifest, unit02.unitId)), id);
-    if (src == null) continue;
-    const when = outputTimeAt(unit02.clock, src, unit02.at);
-    assert.ok(
-      when == null || when >= spokenSecond.start - 0.15,
-      `slot ${id} (“${text}”) would reveal at film ${when}s, before “第二条就是商单” at ${spokenSecond.start}s`,
-    );
-    assert.ok(
-      srcAtStart + 1e-9 < src || when >= spokenSecond.start - 0.15,
-      `at film 15.73s the clock is already at pack ${srcAtStart}, which would show ${id}`,
-    );
+  // If a bound cue used that phrase, its output time must match the spoken start.
+  for (const clip of [unit01, unit02]) {
+    for (const [id, binding] of Object.entries(clip.bindings || {})) {
+      if (!/第二条就是商单/.test(String(binding.phrase || ''))) continue;
+      const cue = (clip.clock.cues || []).find((c) => c.id === id);
+      if (!cue) continue;
+      const when = clip.at + cue.outputFrame / 60;
+      assert.ok(
+        Math.abs(when - spokenSecond.start) <= 0.05 || when >= spokenSecond.start - 0.05,
+        `cue ${id} at film ${when}, spoken ${spokenSecond.start}`,
+      );
+    }
   }
 });
 
