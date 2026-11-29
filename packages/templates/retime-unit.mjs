@@ -14,6 +14,7 @@
 import { clipText, twoLines, splitClauses } from './typography.mjs';
 import { joinWords, mapUnitClock, unitBounds } from './assign-units.mjs';
 import { slotRevealsFor } from './slot-reveals.mjs';
+import { bindAndTimeScene } from './bind-cues.mjs';
 
 const PUNCT = /[\s，。、,.!！？?;；：:·→\-—～~…“”‘’"'\(\)\[\]（）【】]/g;
 const MAX_RATE = 4;
@@ -384,18 +385,51 @@ export function mapSpeechClock(scene, outDuration, opts = {}) {
 }
 
 /**
- * Fill + speech-order alignment + speech-aligned clock for one assigned clip.
+ * Fill + cue-anchor clock for one assigned clip.
+ * Required pack cues are bound to this beat's word timings and compiled
+ * with timedScene (motion windows stay 1x). Templates without cues fall
+ * back to mapUnitClock. A bind/fit failure returns clock: null so the
+ * caller can skip the unit rather than guess times.
  */
 export function retimeAssignedClip(scene, packed, filled, at, outDur) {
   const reveals = slotRevealsFor(scene);
   const values = alignSlotCopy(scene, filled.values, packed.words, reveals);
-  const clock = mapSpeechClock(scene, outDur, {
-    words: packed.words,
+  const bound = bindAndTimeScene(scene, {
+    words: packed.words || [],
     values,
+    inputs: filled.inputs || {},
     at,
-    reveals,
+    outDur,
   });
-  return { values, clock, reveals, text: filled.text };
+  if (bound.ok && bound.clock) {
+    return {
+      values,
+      clock: bound.clock,
+      planned: bound.planned,
+      bindings: bound.bindings,
+      reveals,
+      text: filled.text,
+      timing: 'cues',
+    };
+  }
+  if (bound.ok && bound.fallback === 'mapUnitClock') {
+    return {
+      values,
+      clock: mapUnitClock(scene, outDur),
+      reveals,
+      text: filled.text,
+      timing: 'mapUnitClock',
+    };
+  }
+  return {
+    values,
+    clock: null,
+    bindError: bound.reason,
+    missing: bound.missing,
+    reveals,
+    text: filled.text,
+    timing: 'skipped',
+  };
 }
 
 /** Pack source time at which `slotId` is first revealed, or null. */

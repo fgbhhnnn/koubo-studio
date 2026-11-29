@@ -22,6 +22,24 @@ export {
   sceneById,
   UNITS_MANIFEST_PATH,
 } from './assign-units.mjs';
+export {
+  AdaptError,
+  tidy,
+  phraseTime,
+  listPhraseTimes,
+  cueBinding,
+  timedScene,
+  clockFromKnots,
+  transcriptFromWords,
+  frameOf,
+} from './timed-scene.mjs';
+export {
+  bindAndTimeScene,
+  requiredCues,
+  phraseCandidates,
+  motionWindowsAre1x,
+  CUE_PHRASE_PATHS,
+} from './bind-cues.mjs';
 export { bindAuthoredBlock, jsContent, sha256Utf8, PACK_PLAIN_TEXT_RUNTIME } from './bind-unit.mjs';
 export { renderUnitPage } from './unit-page.mjs';
 export { clipText, twoLines, clauseChunks, splitClauses, softBreaks } from './typography.mjs';

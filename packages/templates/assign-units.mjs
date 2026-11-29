@@ -405,7 +405,7 @@ function packBeat(sentences, minDur, native, maxDur, startAt = 0) {
 export function assignUnits(plan = {}, opts = {}) {
   const templateId = opts.templateId || plan?.template?.id || 'classic-performance';
   if (templateId !== 'classic-performance') {
-    return { clips: [], skipped: 'template-mismatch' };
+    return { clips: [], skipped: 'template-mismatch', skippedUnits: [] };
   }
   const manifest = opts.manifest || loadUnitsManifest();
   const words = Array.isArray(plan.words) ? plan.words : [];
@@ -416,11 +416,12 @@ export function assignUnits(plan = {}, opts = {}) {
 
   const minNeeded = Math.min(...(manifest.scenes || []).map((s) => unitBounds(s).minDuration));
   if (!words.length || duration + 1e-6 < minNeeded) {
-    return { clips: [], skipped: 'too-short' };
+    return { clips: [], skipped: 'too-short', skippedUnits: [] };
   }
 
   const sentences = splitSentences(words);
   const clips = [];
+  const skippedUnits = [];
   let cursorSent = 0;
   let usedLast = null;
   let lastEnd = 0;
@@ -464,6 +465,10 @@ export function assignUnits(plan = {}, opts = {}) {
       });
       const timed = retimeAssignedClip(scene, packed, filled, at, outDur);
       const clock = timed.clock;
+      if (!clock) {
+        skippedUnits.push({ unitId, at, duration: outDur, reason: timed.bindError || 'cue-bind-failed' });
+        continue;
+      }
       clips.push({
         id: `unit-${chapter}`,
         unitId,
@@ -475,6 +480,8 @@ export function assignUnits(plan = {}, opts = {}) {
         clock,
         slots: timed.values,
         text: filled.text,
+        bindings: timed.bindings || null,
+        timing: timed.timing || null,
         faceTracking: false,
         requiresFaceTracking: Boolean(scene.requiresFaceTracking),
       });
@@ -494,7 +501,7 @@ export function assignUnits(plan = {}, opts = {}) {
     if (lastEnd >= duration - 1e-3) break;
   }
 
-  return { clips, skipped: clips.length ? null : 'no-fit' };
+  return { clips, skipped: clips.length ? null : 'no-fit', skippedUnits };
 }
 
 export function listUnitIds(manifest) {
