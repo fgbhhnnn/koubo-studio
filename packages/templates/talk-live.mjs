@@ -9,12 +9,13 @@
  * video while it plays.
  */
 export const TALK_SEEK_EPS = 0.08;
+export const TALK_EXACT_EPS = 1 / 60;
 export const TALK_LIVE_JUMP = 0.5;
 
 export function talkSeekNeeded(v, want, exact) {
   /* exact look/export must land on the asked frame (~1/60s). 0.08 skipped
      nearby exact times in a range and the cam showed the previous picture. */
-  const EPS = exact ? 1 / 60 : 0.08;
+  const EPS = exact ? 1 / 60 : 0.08; // TALK_EXACT_EPS : TALK_SEEK_EPS
   const JUMP = 0.5;
   if (!v || !Number.isFinite(want)) return false;
   const here = Number(v.currentTime) || 0;

@@ -7,7 +7,7 @@ import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { clearVideoEffects, drawVideoEffects, hideVideoEffects, suspendVideoEffects, retryVideoEffects, videoEffectsOn, videoEffectsState, setVideoPreview, clearVideoAnalysisCache } from './video-effects.mjs';
 import { clearVideoLut, drawVideoLut, setVideoSplit, hideVideoLut } from './video-lut.mjs';
-import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded } from './talk-live.mjs';
+import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, TALK_EXACT_EPS } from './talk-live.mjs';
 
 /* the file as written (without what the host puts in it), read as every reader reads it. A load Studio drops while it
    reads (the film loaded again behind the picture) has the read cut: it reads again a moment later, which a page
@@ -434,13 +434,14 @@ function mediaShown(page) {
   for (const v of page.querySelectorAll('video')) loadPageVideo(v, true);
   return Promise.all([...page.querySelectorAll('video')].map((v) => {
     const want = Number.isFinite(v._talkWant) ? v._talkWant : null;
-    const ready = () => !v.seeking && v.readyState >= 2 && (want == null || Math.abs((v.currentTime || 0) - want) <= 0.08);
+    const slack = v.classList?.contains('talk-live') ? TALK_EXACT_EPS : 0.08;
+    const ready = () => !v.seeking && v.readyState >= 2 && (want == null || Math.abs((v.currentTime || 0) - want) <= slack);
     const present = (done) => (typeof v.requestVideoFrameCallback === 'function' ? (v.requestVideoFrameCallback(() => done()), setTimeout(done, 1000)) : done());
     if (ready()) return new Promise((done) => present(done));
     return new Promise((done) => {
       const shown = () => {
         if (v.error) { finish(); return; }
-        if (want != null && v.readyState >= 1 && !v.seeking && Math.abs((v.currentTime || 0) - want) > 0.08) {
+        if (want != null && v.readyState >= 1 && !v.seeking && Math.abs((v.currentTime || 0) - want) > slack) {
           try { v.currentTime = want; } catch {}
           return;
         }
