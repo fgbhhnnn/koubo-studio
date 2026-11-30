@@ -102,21 +102,61 @@ function syncTalk(filmT) {
       v.playsInline = true;
       v.setAttribute('muted', '');
       v.setAttribute('playsinline', '');
-      /* none until this page is actually framed: a film of many unit pages must
-         not open a talk decoder in every iframe as the first frame is drawn */
+      /* created only when this page is framed, so a film of many units does not
+         open a talk decoder in every iframe as the document is parsed */
       v.preload = 'none';
       v.src = src;
       box.appendChild(v);
-      const img = box.querySelector('img');
-      if (img) img.style.opacity = '0';
     }
-    if (Number.isFinite(filmT)) {
-      const next = Math.max(0, filmT);
-      if (Math.abs((v.currentTime || 0) - next) > 0.08) {
-        try { v.currentTime = next; } catch { /* seek before metadata */ }
-      }
+    if (!Number.isFinite(filmT)) return;
+    const next = Math.max(0, filmT);
+    v._talkWant = next;
+    /* preload=none plus currentTime does not start a fetch in Chromium, so the
+       cam stays at its #111 background. Load now that the page is framed, and
+       seek only once metadata is ready (load() resets currentTime). */
+    if (v.preload === 'none') v.preload = 'auto';
+    const seek = () => {
+      try { v.currentTime = v._talkWant; } catch { /* seek before metadata */ }
+    };
+    /* load() resets currentTime; attach the seek after it returns, or the
+       loadedmetadata fired during load would be overwritten back to 0 */
+    if (v.readyState === 0) {
+      try { v.load(); } catch {}
     }
+    if (v.readyState >= 1) seek();
+    else v.addEventListener('loadedmetadata', seek, { once: true });
   });
+}
+function talkWait() {
+  const videos = Array.prototype.slice.call(document.querySelectorAll('video.talk-live'));
+  return Promise.all(videos.map((v) => {
+    const want = v._talkWant;
+    if (v.error) return null;
+    if (v.readyState >= 2 && !v.seeking && Number.isFinite(want) && Math.abs((v.currentTime || 0) - want) <= 0.12) return null;
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        v.removeEventListener('seeked', onReady);
+        v.removeEventListener('loadeddata', onReady);
+        v.removeEventListener('loadedmetadata', onReady);
+        v.removeEventListener('error', done);
+        resolve();
+      };
+      const onReady = () => {
+        if (v.error) { done(); return; }
+        if (Number.isFinite(v._talkWant) && v.readyState >= 1 && Math.abs((v.currentTime || 0) - v._talkWant) > 0.12) {
+          try { v.currentTime = v._talkWant; } catch {}
+          return;
+        }
+        if (v.readyState >= 2) done();
+      };
+      const timer = setTimeout(done, 8000);
+      v.addEventListener('seeked', onReady);
+      v.addEventListener('loadeddata', onReady);
+      v.addEventListener('loadedmetadata', onReady);
+      v.addEventListener('error', done, { once: true });
+    });
+  }));
 }
 function whenReady() {
   const render = window.renderAt;
@@ -131,7 +171,10 @@ function whenReady() {
       const srcT = mapSource(t);
       if (typeof render === 'function') render(srcT);
       syncTalk(filmT);
-      if (typeof wait === 'function') return wait();
+      const imgs = typeof wait === 'function' ? wait() : null;
+      const talk = talkWait();
+      if (imgs && typeof imgs.then === 'function') return Promise.all([imgs, talk]);
+      return talk;
     }
   };
 }

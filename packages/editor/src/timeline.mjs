@@ -416,13 +416,60 @@ const videoSeen = { shown: 0, unshown: 0 };
  * decoded (`seeked`), then presented (the frame callback), each with a time limit so a stalled video cannot hold the
  * film. A page's own footage is as exact as a video clip's.
  */
+/**
+ * Start a page video left at preload=none (talk-live PIP, or quietPageMedia).
+ * In Chromium, setting currentTime alone does not fetch when preload is none,
+ * so the element stays at readyState 0 and the talking-head inset is black.
+ * Remember the time first: load() resets currentTime to 0.
+ */
+function loadPageVideo(v) {
+  if (!v || v.error) return;
+  const want = Number.isFinite(v._talkWant) ? v._talkWant : v.currentTime;
+  if (Number.isFinite(want)) v._talkWant = want;
+  if (v.readyState >= 2 && Number.isFinite(want) && Math.abs((v.currentTime || 0) - want) <= 0.04) return;
+  if (v.preload === 'none') v.preload = 'auto';
+  const seek = () => {
+    const t = Number.isFinite(v._talkWant) ? v._talkWant : want;
+    if (!Number.isFinite(t)) return;
+    try { v.currentTime = t; } catch { /* not ready */ }
+  };
+  /* load() resets currentTime; attach the seek after it returns, or a
+     loadedmetadata fired during load would be overwritten back to 0 */
+  if (v.readyState === 0) {
+    try { v.load(); } catch { /* no source */ }
+  }
+  if (v.readyState >= 1) seek();
+  else v.addEventListener('loadedmetadata', seek, { once: true });
+}
+
 function mediaShown(page) {
-  return Promise.all([...page.querySelectorAll('video')].map((v) => (v.seeking || v.readyState < 2 ? new Promise((done) => {
-    const shown = () => (typeof v.requestVideoFrameCallback === 'function' ? (v.requestVideoFrameCallback(() => done()), setTimeout(done, 1000)) : done());
-    v.addEventListener('seeked', shown, { once: true });
-    v.addEventListener('loadeddata', shown, { once: true });
-    setTimeout(done, 10000);
-  }) : null)));
+  for (const v of page.querySelectorAll('video')) loadPageVideo(v);
+  return Promise.all([...page.querySelectorAll('video')].map((v) => {
+    const want = Number.isFinite(v._talkWant) ? v._talkWant : null;
+    const ready = () => !v.seeking && v.readyState >= 2 && (want == null || Math.abs((v.currentTime || 0) - want) <= 0.08);
+    const present = (done) => (typeof v.requestVideoFrameCallback === 'function' ? (v.requestVideoFrameCallback(() => done()), setTimeout(done, 1000)) : done());
+    if (ready()) return new Promise((done) => present(done));
+    return new Promise((done) => {
+      const shown = () => {
+        if (v.error) { finish(); return; }
+        if (want != null && v.readyState >= 1 && !v.seeking && Math.abs((v.currentTime || 0) - want) > 0.08) {
+          try { v.currentTime = want; } catch {}
+          return;
+        }
+        if (!ready()) return;
+        present(finish);
+      };
+      const finish = () => {
+        clearTimeout(timer);
+        v.removeEventListener('seeked', shown);
+        v.removeEventListener('loadeddata', shown);
+        done();
+      };
+      const timer = setTimeout(finish, 10000);
+      v.addEventListener('seeked', shown);
+      v.addEventListener('loadeddata', shown);
+    });
+  }));
 }
 
 /*
@@ -651,20 +698,22 @@ function steerFootage(win) {
 }
 
 /**
- * Already ingested talking-head unit pages may still create talk-live videos
- * with preload=auto. Force none, and keep those PIP talks muted: a film of many
- * unit iframes must not open a decoder for each as the first frame is drawn.
- * Sound is the film-level talk / unit-sfx mix, not these elements.
+ * Keep page audio/video from opening decoders just because the iframe parsed:
+ * default media elements go to preload=none. Talk-live PIP is created only when
+ * that unit page is framed, and must be allowed to load then — forcing none left
+ * the inset black (Chromium never fetches on currentTime alone). Those elements
+ * stay muted; film-level talk / unit-sfx is the soundtrack.
  */
 function quietPageMedia(win) {
   const apply = (el) => {
     if (!el || el.nodeType !== 1) return;
     if (el.localName !== 'video' && el.localName !== 'audio') return;
-    if (el.preload !== 'none') el.preload = 'none';
     if (el.classList?.contains('talk-live')) {
       el.muted = true;
       el.defaultMuted = true;
+      return;
     }
+    if (el.preload !== 'none') el.preload = 'none';
   };
   try {
     win.document.querySelectorAll('video, audio').forEach(apply);
@@ -1009,6 +1058,12 @@ function wakePage(c) {
       const src = target.currentSrc || target.src;
       if (!src || loadedImages.has(src)) return;
       loadedImages.add(src);
+      window.__filmEditor.redraw?.();
+    }, { capture: true });
+    /* talk-live is started in frame() and may land after the first paint; ask
+       for the same moment once a picture is there, or the inset stays black */
+    win.document.addEventListener('loadeddata', ({ target }) => {
+      if (c.waking !== mine || !c.shown || target?.localName !== 'video') return;
       window.__filmEditor.redraw?.();
     }, { capture: true });
     /* its own size, when it says one (else its clip's size, or the stage's: see settle) */
@@ -1732,7 +1787,10 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   catch (e) { if (stale()) return false; throw new Error(`clip "${c.id}" (${c.src}) at its ${Number(local.toFixed(3))}s: ${e?.message ?? e}`); }
   if (stale()) return false;
   win.filmHost?.settle?.(local);
+  /* already-ingested unit pages still set preload=none and only currentTime;
+     kick a load so preview and look/export both get a picture, not a black cam */
   if (!live) await mediaShown(win.document);
+  else for (const v of win.document.querySelectorAll('video.talk-live')) loadPageVideo(v);
   c.drawn = true;
   override(c, c.preview ?? c.overrides, filmKeyframes);
   held(c, local);
@@ -2094,6 +2152,7 @@ async function cue(c, row, track, t, fresh) {
     if (c.child.frameReadsOverrides) override(c, c.overrides);
     await c.child.frame(local);
     c.win.filmHost?.settle?.(local);
+    await mediaShown(c.win.document);
     c.drawn = true;
     override(c, c.overrides, filmKeyframes);
     held(c, local);
