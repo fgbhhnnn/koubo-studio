@@ -35,6 +35,8 @@ const FILM_DOC = readFileSync(fileURLToPath(new URL('./film-doc.mjs', import.met
 const OVERRIDES = readFileSync(fileURLToPath(new URL('./overrides.mjs', import.meta.url)), 'utf8');
 /* the timeline's reading of caption tracks' WebVTT (SPEC §1 Captions) */
 const CAPTIONS = readFileSync(fileURLToPath(new URL('./captions.mjs', import.meta.url)), 'utf8');
+/* talk-live load/seek: lives in @koubo/templates; served beside timeline as ./talk-live.mjs */
+const TALK_LIVE = readFileSync(fileURLToPath(new URL('../../templates/talk-live.mjs', import.meta.url)), 'utf8');
 /* the library's text component (library/text/text): its fonts and motions are a caption's too (src/captions.mjs) */
 const TEXT_DIR = new URL('../library/text/text/files/', import.meta.url);
 let captionText = null;
@@ -114,6 +116,10 @@ export function folderFiles(root, { inject = `<script>${HOST_FLAG}</script>`, ti
     }
     if (path.endsWith('/__film/captions.mjs')) {
       res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(CAPTIONS);
+      return true;
+    }
+    if (path.endsWith('/__film/talk-live.mjs')) {
+      res.writeHead(200, { ...extraHeaders, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }).end(TALK_LIVE);
       return true;
     }
     if (path.endsWith('/__film/caption-text.css')) {
