@@ -526,6 +526,7 @@ test('the film origin serves a project\'s files, with ranges, never .film/, and 
   assert.match(played, /window\.filmHost/);
   assert.match(played, /<script type="module" src="__film\/timeline\.mjs"><\/script>/);
   assert.equal((await fetch(`${folder}__film/timeline.mjs`)).status, 200);
+  assert.equal((await fetch(`${folder}__film/talk-live.mjs`)).status, 200);
 });
 
 test('files over the API: import a body of any size, list, move with film.html following, trash', async () => {

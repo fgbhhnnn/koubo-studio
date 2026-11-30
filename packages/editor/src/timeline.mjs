@@ -7,6 +7,7 @@ import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { clearVideoEffects, drawVideoEffects, hideVideoEffects, suspendVideoEffects, retryVideoEffects, videoEffectsOn, videoEffectsState, setVideoPreview, clearVideoAnalysisCache } from './video-effects.mjs';
 import { clearVideoLut, drawVideoLut, setVideoSplit, hideVideoLut } from './video-lut.mjs';
+import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, TALK_EXACT_EPS } from './talk-live.mjs';
 
 /* the file as written (without what the host puts in it), read as every reader reads it. A load Studio drops while it
    reads (the film loaded again behind the picture) has the read cut: it reads again a moment later, which a page
@@ -420,39 +421,27 @@ const videoSeen = { shown: 0, unshown: 0 };
  * Start a page video left at preload=none (talk-live PIP, or quietPageMedia).
  * In Chromium, setting currentTime alone does not fetch when preload is none,
  * so the element stays at readyState 0 and the talking-head inset is black.
- * Remember the time first: load() resets currentTime to 0.
+ * Load the file once and seek only when the time actually jumps — assigning
+ * currentTime (or calling load()) on every live preview frame flashes the cam
+ * back to empty #111.
  */
-function loadPageVideo(v) {
-  if (!v || v.error) return;
-  const want = Number.isFinite(v._talkWant) ? v._talkWant : v.currentTime;
-  if (Number.isFinite(want)) v._talkWant = want;
-  if (v.readyState >= 2 && Number.isFinite(want) && Math.abs((v.currentTime || 0) - want) <= 0.04) return;
-  if (v.preload === 'none') v.preload = 'auto';
-  const seek = () => {
-    const t = Number.isFinite(v._talkWant) ? v._talkWant : want;
-    if (!Number.isFinite(t)) return;
-    try { v.currentTime = t; } catch { /* not ready */ }
-  };
-  /* load() resets currentTime; attach the seek after it returns, or a
-     loadedmetadata fired during load would be overwritten back to 0 */
-  if (v.readyState === 0) {
-    try { v.load(); } catch { /* no source */ }
-  }
-  if (v.readyState >= 1) seek();
-  else v.addEventListener('loadedmetadata', seek, { once: true });
+function loadPageVideo(v, exact) {
+  const want = Number.isFinite(v?._talkWant) ? v._talkWant : v?.currentTime;
+  ensureTalkLive(v, want, exact);
 }
 
 function mediaShown(page) {
-  for (const v of page.querySelectorAll('video')) loadPageVideo(v);
+  for (const v of page.querySelectorAll('video')) loadPageVideo(v, true);
   return Promise.all([...page.querySelectorAll('video')].map((v) => {
     const want = Number.isFinite(v._talkWant) ? v._talkWant : null;
-    const ready = () => !v.seeking && v.readyState >= 2 && (want == null || Math.abs((v.currentTime || 0) - want) <= 0.08);
+    const slack = v.classList?.contains('talk-live') ? TALK_EXACT_EPS : 0.08;
+    const ready = () => !v.seeking && v.readyState >= 2 && (want == null || Math.abs((v.currentTime || 0) - want) <= slack);
     const present = (done) => (typeof v.requestVideoFrameCallback === 'function' ? (v.requestVideoFrameCallback(() => done()), setTimeout(done, 1000)) : done());
     if (ready()) return new Promise((done) => present(done));
     return new Promise((done) => {
       const shown = () => {
         if (v.error) { finish(); return; }
-        if (want != null && v.readyState >= 1 && !v.seeking && Math.abs((v.currentTime || 0) - want) > 0.08) {
+        if (want != null && v.readyState >= 1 && !v.seeking && Math.abs((v.currentTime || 0) - want) > slack) {
           try { v.currentTime = want; } catch {}
           return;
         }
@@ -711,6 +700,7 @@ function quietPageMedia(win) {
     if (el.classList?.contains('talk-live')) {
       el.muted = true;
       el.defaultMuted = true;
+      guardTalkLiveLoad(el);
       return;
     }
     if (el.preload !== 'none') el.preload = 'none';
@@ -753,7 +743,15 @@ function footageAsked(v, want, own, win) {
   }
   f.seq = frame;
   /* a later frame, still: sought as asked */
-  if (!play) { f.want = want; f.t = null; f.pace = null; return 'seek'; }
+  if (!play) {
+    /* already-ingested #14 unit pages assign currentTime on every paused frame();
+       a no-op seek still flashes the cam. Exact look/export still seeks when off. */
+    if (v.classList?.contains('talk-live') && !talkSeekNeeded(v, want, true)) {
+      f.want = want;
+      return 'drop';
+    }
+    f.want = want; f.t = null; f.pace = null; return 'seek';
+  }
   /* playing: how far on the film went since the last ask, and the video with it */
   const dt = f.t == null ? 0 : play.t - f.t;
   const pace = dt > 0 ? (want - f.want) / dt : 0;
@@ -1061,9 +1059,12 @@ function wakePage(c) {
       window.__filmEditor.redraw?.();
     }, { capture: true });
     /* talk-live is started in frame() and may land after the first paint; ask
-       for the same moment once a picture is there, or the inset stays black */
+       for the same moment once a picture is there, or the inset stays black.
+       Only the first picture: later loadeddata (a reload) must not loop. */
     win.document.addEventListener('loadeddata', ({ target }) => {
       if (c.waking !== mine || !c.shown || target?.localName !== 'video') return;
+      if (target._talkPainted) return;
+      target._talkPainted = true;
       window.__filmEditor.redraw?.();
     }, { capture: true });
     /* its own size, when it says one (else its clip's size, or the stage's: see settle) */
@@ -1790,7 +1791,7 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   /* already-ingested unit pages still set preload=none and only currentTime;
      kick a load so preview and look/export both get a picture, not a black cam */
   if (!live) await mediaShown(win.document);
-  else for (const v of win.document.querySelectorAll('video.talk-live')) loadPageVideo(v);
+  else for (const v of win.document.querySelectorAll('video.talk-live')) loadPageVideo(v, false);
   c.drawn = true;
   override(c, c.preview ?? c.overrides, filmKeyframes);
   held(c, local);

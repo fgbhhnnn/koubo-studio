@@ -25,6 +25,8 @@ test('framing a unit page loads the talk file and waits for a decoded frame', ()
   assert.match(html, /v\.preload = 'auto'/);
   assert.match(html, /v\.load\(\)/);
   assert.match(html, /loadedmetadata/);
+  assert.match(html, /_talkKicked/);
+  assert.match(html, /ensureTalkLive\(v,/);
   assert.match(html, /function talkWait/);
   assert.match(html, /_talkWant/);
   /* frame() must wait for the talk picture, not only still images */
