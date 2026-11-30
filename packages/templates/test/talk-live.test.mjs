@@ -120,6 +120,9 @@ test('exact frames still seek to the requested time', () => {
   assert.ok(Math.abs(v.currentTime - 15.73) < 1e-9);
   for (let i = 0; i < 10; i++) ensureTalkLive(v, 15.73, true);
   assert.equal(v.seeks, 1, 'repeated exact frame(t) at the same t must not re-seek');
+  ensureTalkLive(v, 15.756, true);
+  assert.equal(v.seeks, 2, 'a later exact frame a fraction of a second on must still seek');
+  assert.ok(Math.abs(v.currentTime - 15.756) < 1e-9);
 });
 
 test('already seeking to the same target does not assign currentTime again', () => {
