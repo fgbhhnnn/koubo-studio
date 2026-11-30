@@ -5,6 +5,7 @@
  * time). Talk audio stays on the film timeline, never in this page.
  */
 import { PACK_PLAIN_TEXT_RUNTIME } from './bind-unit.mjs';
+import { TALK_LIVE_PAGE_RUNTIME } from './talk-live.mjs';
 
 function escapeHtml(s) {
   return String(s)
@@ -89,6 +90,7 @@ function mapSource(t) {
   const last = segs[segs.length - 1];
   return last.hold ? last.src0 : last.src1;
 }
+${TALK_LIVE_PAGE_RUNTIME}
 function syncTalk(filmT) {
   const src = window.CONFIG && window.CONFIG.filmTalkSrc;
   if (!src) return;
@@ -109,22 +111,9 @@ function syncTalk(filmT) {
       box.appendChild(v);
     }
     if (!Number.isFinite(filmT)) return;
-    const next = Math.max(0, filmT);
-    v._talkWant = next;
-    /* preload=none plus currentTime does not start a fetch in Chromium, so the
-       cam stays at its #111 background. Load now that the page is framed, and
-       seek only once metadata is ready (load() resets currentTime). */
-    if (v.preload === 'none') v.preload = 'auto';
-    const seek = () => {
-      try { v.currentTime = v._talkWant; } catch { /* seek before metadata */ }
-    };
-    /* load() resets currentTime; attach the seek after it returns, or the
-       loadedmetadata fired during load would be overwritten back to 0 */
-    if (v.readyState === 0) {
-      try { v.load(); } catch {}
-    }
-    if (v.readyState >= 1) seek();
-    else v.addEventListener('loadedmetadata', seek, { once: true });
+    /* load once, seek only when the time jumps: assigning currentTime on every
+       preview frame flashes the cam back to empty #111 */
+    ensureTalkLive(v, Math.max(0, filmT), false);
   });
 }
 function talkWait() {
