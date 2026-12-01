@@ -10,6 +10,28 @@ import { spawn } from 'node:child_process';
  * @param {{start:number,end:number}[]} keeps
  * @param {{hasVideo?: boolean, hasAudio?: boolean}} [opts]
  */
+/** Seconds of pad on each side of a keep range so a slightly late/early
+ *  word timestamp is not clipped and hard cuts are less likely to click. */
+export const DEFAULT_CUT_PAD = 0.03;
+
+/**
+ * Expand keep ranges into the deleted gaps (never into a neighbour keep).
+ */
+export function padKeepRanges(keeps, { pad = DEFAULT_CUT_PAD, duration = Infinity } = {}) {
+  const list = (keeps || [])
+    .filter((k) => k && Number.isFinite(k.start) && Number.isFinite(k.end) && k.end > k.start)
+    .sort((a, b) => a.start - b.start)
+    .map((k) => ({ ...k }));
+  const cap = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+  return list.map((k, i) => {
+    const prevEnd = i > 0 ? list[i - 1].end : 0;
+    const nextStart = i + 1 < list.length ? list[i + 1].start : cap;
+    const start = Math.max(prevEnd, 0, k.start - pad);
+    const end = Math.min(nextStart, cap, k.end + pad);
+    return { ...k, start, end: end > start ? end : k.end };
+  });
+}
+
 export function buildFilterComplex(keeps, opts = {}) {
   const hasVideo = opts.hasVideo !== false;
   const hasAudio = opts.hasAudio !== false;
@@ -101,7 +123,8 @@ export async function cutMedia(opts) {
   if (!keeps?.length) throw new Error('裁切方案没有保留区间。');
   const streams = await probeStreams(input);
   if (!streams.hasVideo && !streams.hasAudio) throw new Error('输入没有视频或音频流。');
-  const filter = buildFilterComplex(keeps, streams);
+  const padded = padKeepRanges(keeps, { pad: opts.pad ?? DEFAULT_CUT_PAD });
+  const filter = buildFilterComplex(padded, streams);
   const args = ['-y', '-i', input, '-filter_complex', filter];
   if (streams.hasVideo) args.push('-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p');
   if (streams.hasAudio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');

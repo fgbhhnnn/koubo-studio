@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { buildFilterComplex, cutMedia, writeConcatList } from '../src/cut.mjs';
+import { buildFilterComplex, cutMedia, writeConcatList, padKeepRanges, DEFAULT_CUT_PAD } from '../src/cut.mjs';
 
 test('buildFilterComplex concatenates keep ranges for A/V', () => {
   const filter = buildFilterComplex([{ start: 0, end: 0.5 }, { start: 1.5, end: 2 }], { hasVideo: true, hasAudio: true });
@@ -53,4 +53,16 @@ test('cutMedia keeps the selected ranges of a short synthetic clip', async () =>
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('padKeepRanges adds a tiny pad into the deleted gap and never overlaps a neighbour', () => {
+  const padded = padKeepRanges(
+    [{ start: 1, end: 2 }, { start: 3, end: 4 }],
+    { pad: 0.03, duration: 5 },
+  );
+  assert.equal(padded[0].start, 1 - DEFAULT_CUT_PAD);
+  assert.ok(Math.abs(padded[0].end - 2.03) < 1e-9);
+  assert.ok(Math.abs(padded[1].start - 2.97) < 1e-9);
+  assert.ok(padded[0].end <= padded[1].start + 1e-9);
+  assert.equal(padded[1].end, 4.03);
 });

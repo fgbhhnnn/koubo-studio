@@ -1,21 +1,28 @@
 /**
  * Rule-based talking-head cut planner.
  *
- * Keep 0.3–0.5s natural pauses between words. Cut fillers (嗯/啊/um…),
- * immediate repeats, false starts / repeated sentences, and trim long dead
- * silence down to a short natural pause. When the remaining speech looks
- * structurally messy, mark it for review and do not apply those structural
- * cuts — fillers and long silences are still trimmed.
+ * Keep 0.2–0.5s natural pauses between words. Cut fillers (嗯/啊/um…),
+ * multi-token stutters, hesitation phrases (including character-split
+ * Scribe tokens), false starts / repeated takes, and trim long dead
+ * silence down to a short natural pause. Messy recordings with many
+ * retakes are flagged for review, but clear repeats and fillers are
+ * still cut.
  */
 
 export const DEFAULT_PLAN_OPTIONS = Object.freeze({
   naturalPauseMin: 0.3,
   naturalPauseMax: 0.5,
-  longSilence: 0.8,
-  keepSilence: 0.35,
+  longSilence: 0.55,
+  keepSilence: 0.24,
   fillerMaxDuration: 0.7,
   falseStartMaxWords: 4,
-  sentenceRepeatSimilarity: 0.86,
+  falseStartMaxChars: 12,
+  falseStartGap: 4,
+  sentenceRepeatSimilarity: 0.75,
+  sentenceRepeatGap: 5,
+  lookAheadSentences: 3,
+  repeatNgramMax: 6,
+  repeatNgramGap: 0.8,
   messyDeleteWordRatio: 0.35,
   messyFlagMinDeletes: 6,
 });
@@ -26,9 +33,15 @@ const CORE_FILLERS = new Set([
   'um', 'uh', 'uhh', 'erm', 'hmm', 'ah', 'er', 'uh-huh', 'mm', 'mmm',
 ]);
 
-const HESITATION_PHRASES = new Set([
-  '那个', '就是', '就是说', '然后那个', '怎么说', '什么来着',
+const HESITATION_PHRASES = [
+  '然后那个', '什么来着', '就是说', '怎么说', '那个', '就是',
   'you know', 'i mean', 'like',
+];
+
+const RETAKE_CUES = new Set([
+  '不对', '错了', '重来', '再来', '再来一遍', '再说一遍', '重新来',
+  '算了', '不是', '等一下', '等下', '停一下', '停',
+  'wait', 'sorry', 'restart', 'redo', 'again',
 ]);
 
 const PUNCT_RE = /[。！？!?；;，,、…]+$/;
@@ -67,6 +80,10 @@ function normalizeToken(text) {
   return String(text).trim().toLowerCase().replace(PUNCT_RE, '').replace(/\s+/g, '');
 }
 
+function charCount(text) {
+  return normalizeToken(text).length;
+}
+
 function isCoreFiller(word, options) {
   const token = normalizeToken(word.text);
   if (!CORE_FILLERS.has(token)) return false;
@@ -80,14 +97,35 @@ function isCoreFiller(word, options) {
   return true;
 }
 
-function isHesitationPhrase(word, prev, next, options) {
-  const token = normalizeToken(word.text);
-  if (!HESITATION_PHRASES.has(token)) return false;
-  const gapBefore = prev ? word.start - prev.end : Infinity;
-  const gapAfter = next ? next.start - word.end : Infinity;
-  const dur = word.end - word.start;
-  // Only cut when it behaves like a stall: isolated by pauses, or very short.
-  return dur <= options.fillerMaxDuration && (gapBefore >= 0.22 || gapAfter >= 0.22 || dur <= 0.22);
+function hesitationSpanAt(words, i, options) {
+  const maxLen = Math.max(...HESITATION_PHRASES.map((p) => p.replace(/\s+/g, '').length));
+  const phrases = HESITATION_PHRASES.map((p) => p.replace(/\s+/g, '')).sort((a, b) => b.length - a.length);
+  let acc = '';
+  let end = i - 1;
+  for (let j = i; j < words.length && acc.length < maxLen; j++) {
+    const piece = normalizeToken(words[j].text);
+    if (!piece) break;
+    acc += piece;
+    end = j;
+    if (phrases.includes(acc)) {
+      const spanStart = words[i].start;
+      const spanEnd = words[end].end;
+      const dur = spanEnd - spanStart;
+      const prev = words[i - 1];
+      const next = words[end + 1];
+      const gapBefore = prev ? spanStart - prev.end : Infinity;
+      const gapAfter = next ? next.start - spanEnd : Infinity;
+      // Being at the start/end of the file is not itself a stall if the
+      // phrase is glued to neighbouring content (e.g. 「就是今天」).
+      const stalled = (gapBefore >= 0.22 && (gapAfter >= 0.18 || !next))
+        || (gapAfter >= 0.22 && (gapBefore >= 0.18 || !prev));
+      if (dur <= options.fillerMaxDuration && stalled) {
+        return { startIdx: i, endIdx: end, text: acc, start: spanStart, end: spanEnd };
+      }
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -105,6 +143,22 @@ export function similarity(a, b) {
   }
   const dist = levenshtein(s, t);
   return 1 - dist / Math.max(s.length, t.length);
+}
+
+/** True when two lines are the same take, or the later one is a slightly rephrased restart. */
+export function retakeSimilar(a, b, threshold = DEFAULT_PLAN_OPTIONS.sentenceRepeatSimilarity) {
+  const s = normalizeToken(a);
+  const t = normalizeToken(b);
+  const n = Math.min(s.length, t.length);
+  // Short lines like 「这是第一句」vs「这是第二句」only differ by one character
+  // and must not be treated as the same take.
+  const needed = n < 8 ? Math.max(threshold, 0.9) : threshold;
+  const sim = similarity(a, b);
+  if (sim >= needed) return true;
+  if (n < 6) return false;
+  let k = 0;
+  while (k < n && s[k] === t[k]) k += 1;
+  return k >= 6 && k / n >= 0.7;
 }
 
 function levenshtein(a, b) {
@@ -151,6 +205,17 @@ export function groupSentences(words, options = DEFAULT_PLAN_OPTIONS) {
 
 function sentenceText(group) {
   return group.map((w) => w.text).join('');
+}
+
+function isRetakeCue(group) {
+  const t = normalizeToken(sentenceText(group));
+  if (!t) return false;
+  if (RETAKE_CUES.has(t)) return true;
+  for (const cue of RETAKE_CUES) {
+    if (t === cue) return true;
+    if (t.startsWith(cue) && t.length <= cue.length + 2) return true;
+  }
+  return false;
 }
 
 /**
@@ -227,113 +292,18 @@ function coveredBy(deletes, w) {
   return deletes.some((d) => w.start >= d.start - 1e-4 && w.end <= d.end + 1e-4);
 }
 
+export function isSilenceDelete(d) {
+  const reason = String(d?.reason || d?.kind || '');
+  return reason.includes('long-silence') || d?.kind === 'silence';
+}
+
 /**
- * @param {unknown} transcript
- * @param {Partial<typeof DEFAULT_PLAN_OPTIONS> & { duration?: number }} [opts]
+ * Trim gaps between kept words (and the edges) longer than longSilence
+ * down to keepSilence. Natural 0.2–0.5s pauses are never cut.
  */
-export function planCuts(transcript, opts = {}) {
-  const options = { ...DEFAULT_PLAN_OPTIONS, ...opts };
-  const words = normalizeWords(transcript);
-  const duration = Number.isFinite(opts.duration)
-    ? opts.duration
-    : (words.length ? Math.max(words[words.length - 1].end, opts.duration || 0) : (opts.duration || 0));
-
-  /** @type {{start:number,end:number,reason:string,text?:string,kind:string}[]} */
-  const fillerDeletes = [];
-  /** @type {typeof fillerDeletes} */
-  const repeatDeletes = [];
-  /** @type {typeof fillerDeletes} */
+export function trimLongSilences(words, duration, existingDeletes, options = DEFAULT_PLAN_OPTIONS) {
   const silenceDeletes = [];
-
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    const prev = words[i - 1];
-    const next = words[i + 1];
-    if (isCoreFiller(w, options) || isHesitationPhrase(w, prev, next, options)) {
-      fillerDeletes.push({
-        start: w.start,
-        end: w.end,
-        reason: 'filler',
-        kind: 'filler',
-        text: w.text,
-      });
-    }
-  }
-
-  // Immediate repeated tokens: "这个 这个" / "对 对 对" — keep the last.
-  for (let i = 0; i < words.length - 1; i++) {
-    const w = words[i];
-    const next = words[i + 1];
-    if (coveredBy(fillerDeletes, w) || coveredBy(fillerDeletes, next)) continue;
-    if (normalizeToken(w.text) && normalizeToken(w.text) === normalizeToken(next.text) && (next.start - w.end) <= 0.55) {
-      repeatDeletes.push({
-        start: w.start,
-        end: w.end,
-        reason: 'repeat-word',
-        kind: 'repeat',
-        text: w.text,
-      });
-    }
-  }
-
-  const remaining = words.filter((w) => !coveredBy([...fillerDeletes, ...repeatDeletes], w));
-  const sentences = groupSentences(remaining, options);
-
-  for (let i = 0; i < sentences.length - 1; i++) {
-    const a = sentences[i];
-    const b = sentences[i + 1];
-    if (!a.length || !b.length) continue;
-    const ta = sentenceText(a);
-    const tb = sentenceText(b);
-    const sim = similarity(ta, tb);
-    const gap = b[0].start - a[a.length - 1].end;
-    if (sim >= options.sentenceRepeatSimilarity && gap <= 1.8) {
-      // Repeated sentence or a restart of the same line: drop the earlier one.
-      repeatDeletes.push({
-        start: a[0].start,
-        end: a[a.length - 1].end,
-        reason: 'repeat-sentence',
-        kind: 'repeat',
-        text: ta,
-      });
-      continue;
-    }
-    // False start: a short fragment, then a longer sentence that starts the same way.
-    if (a.length <= options.falseStartMaxWords && b.length > a.length && gap <= 1.2) {
-      const head = b.slice(0, a.length).map((w) => w.text).join('');
-      if (similarity(ta, head) >= 0.75) {
-        repeatDeletes.push({
-          start: a[0].start,
-          end: a[a.length - 1].end,
-          reason: 'false-start',
-          kind: 'false-start',
-          text: ta,
-        });
-      }
-    }
-  }
-
-  const structuralDeletes = mergeRanges(repeatDeletes);
-  const structuralWordCount = words.filter((w) => coveredBy(structuralDeletes, w)).length;
-  const structuralRatio = words.length ? structuralWordCount / words.length : 0;
-  const messy = structuralDeletes.length >= options.messyFlagMinDeletes && structuralRatio >= options.messyDeleteWordRatio;
-
-  /** @type {{type:string,message:string,ranges?:unknown[]}[]} */
-  const flags = [];
-  const appliedStructural = messy ? [] : structuralDeletes;
-  if (messy) {
-    flags.push({
-      type: 'messy-logic',
-      message: '口播逻辑看起来比较乱（较多重复或说错重来）。已保留这些句子，没有硬剪；废话和过长死寂仍会去掉。请先看方案再决定是否重剪。',
-      ranges: structuralDeletes,
-    });
-  }
-
-  const appliedWordDeletes = mergeRanges([...fillerDeletes, ...appliedStructural]);
-
-  // Long dead silence: gaps between kept words (and the edges) longer than longSilence,
-  // trimmed down to keepSilence. Natural 0.3–0.5s pauses are never cut.
-  const keptWords = words.filter((w) => !coveredBy(appliedWordDeletes, w));
+  const keptWords = words.filter((w) => !coveredBy(existingDeletes || [], w));
   const anchors = [];
   if (keptWords.length) {
     if (keptWords[0].start > 0) anchors.push({ end: 0, start: 0, edge: 'start' });
@@ -342,7 +312,6 @@ export function planCuts(transcript, opts = {}) {
       anchors.push({ start: duration, end: duration, edge: 'end' });
     }
   } else if (duration > 0) {
-    // nothing kept — still report the full span
     anchors.push({ start: 0, end: 0 }, { start: duration, end: duration });
   }
 
@@ -353,7 +322,6 @@ export function planCuts(transcript, opts = {}) {
     const gapEnd = b.start;
     const gap = gapEnd - gapStart;
     if (gap <= options.longSilence + 1e-9) continue;
-    // Keep a short natural pause at the beginning of the gap (after the previous word).
     const cutStart = gapStart + options.keepSilence;
     if (cutStart < gapEnd - 1e-4) {
       silenceDeletes.push({
@@ -365,10 +333,217 @@ export function planCuts(transcript, opts = {}) {
       });
     }
   }
+  return silenceDeletes;
+}
 
-  const deleteEvents = [...fillerDeletes, ...appliedStructural, ...silenceDeletes]
+function collectFillerDeletes(words, options) {
+  const fillerDeletes = [];
+  const used = new Array(words.length).fill(false);
+  for (let i = 0; i < words.length; i++) {
+    if (used[i]) continue;
+    const w = words[i];
+    if (isCoreFiller(w, options)) {
+      fillerDeletes.push({
+        start: w.start,
+        end: w.end,
+        reason: 'filler',
+        kind: 'filler',
+        text: w.text,
+      });
+      used[i] = true;
+      continue;
+    }
+    const span = hesitationSpanAt(words, i, options);
+    if (span) {
+      fillerDeletes.push({
+        start: span.start,
+        end: span.end,
+        reason: 'filler',
+        kind: 'filler',
+        text: words.slice(span.startIdx, span.endIdx + 1).map((x) => x.text).join(''),
+      });
+      for (let j = span.startIdx; j <= span.endIdx; j++) used[j] = true;
+    }
+  }
+  return fillerDeletes;
+}
+
+function contentIndex(words, used, existingDeletes) {
+  const idx = [];
+  for (let i = 0; i < words.length; i++) {
+    if (used[i] || coveredBy(existingDeletes, words[i])) continue;
+    if (!normalizeToken(words[i].text)) continue;
+    idx.push(i);
+  }
+  return idx;
+}
+
+function collectNgramRepeats(words, existingDeletes, options) {
+  const repeatDeletes = [];
+  const maxN = options.repeatNgramMax || 6;
+  const gapLim = options.repeatNgramGap ?? 0.8;
+  const used = new Array(words.length).fill(false);
+  for (let i = 0; i < words.length; i++) {
+    if (coveredBy(existingDeletes, words[i])) used[i] = true;
+  }
+  for (let n = maxN; n >= 1; n--) {
+    const idx = contentIndex(words, used, existingDeletes);
+    for (let p = 0; p + 2 * n <= idx.length; p++) {
+      let ok = true;
+      for (let k = 0; k < n; k++) {
+        const a = normalizeToken(words[idx[p + k]].text);
+        const b = normalizeToken(words[idx[p + n + k]].text);
+        if (!a || a !== b) { ok = false; break; }
+      }
+      if (!ok) continue;
+      const firstLast = idx[p + n - 1];
+      const secondFirst = idx[p + n];
+      const gap = words[secondFirst].start - words[firstLast].end;
+      if (gap > gapLim + 1e-9) continue;
+      // Include a trailing comma after the first copy so 「下，下」 does not leave a lone 「，」.
+      let endAt = firstLast;
+      for (let j = firstLast + 1; j < secondFirst; j++) {
+        if (!normalizeToken(words[j].text)) endAt = j;
+        else break;
+      }
+      repeatDeletes.push({
+        start: words[idx[p]].start,
+        end: words[endAt].end,
+        reason: 'repeat-word',
+        kind: 'repeat',
+        text: words.slice(idx[p], endAt + 1).map((w) => w.text).join(''),
+      });
+      for (let k = 0; k < n; k++) used[idx[p + k]] = true;
+      for (let j = firstLast + 1; j <= endAt; j++) used[j] = true;
+    }
+  }
+  return repeatDeletes;
+}
+
+function collectSentenceRetakes(sentences, options) {
+  const repeatDeletes = [];
+  const used = new Array(sentences.length).fill(false);
+  const look = options.lookAheadSentences || 3;
+  for (let i = 0; i < sentences.length; i++) {
+    if (used[i] || !sentences[i].length) continue;
+    const a = sentences[i];
+    if (isRetakeCue(a)) continue;
+    const ta = sentenceText(a);
+    let matched = false;
+    for (let step = 1; step <= look && i + step < sentences.length; step++) {
+      const j = i + step;
+      if (used[j] || !sentences[j].length) continue;
+      const mid = [];
+      let midOnlyCues = true;
+      for (let m = i + 1; m < j; m++) {
+        if (!sentences[m].length) continue;
+        mid.push(sentences[m]);
+        if (!isRetakeCue(sentences[m])) midOnlyCues = false;
+      }
+      if (step > 1 && !midOnlyCues) continue;
+      const b = sentences[j];
+      if (isRetakeCue(b)) continue;
+      const tb = sentenceText(b);
+      const gap = b[0].start - a[a.length - 1].end;
+      if (retakeSimilar(ta, tb, options.sentenceRepeatSimilarity) && gap <= (options.sentenceRepeatGap ?? 5) + 1e-9) {
+        repeatDeletes.push({
+          start: a[0].start,
+          end: a[a.length - 1].end,
+          reason: 'repeat-sentence',
+          kind: 'repeat',
+          text: ta,
+        });
+        for (const cue of mid) {
+          if (!isRetakeCue(cue)) continue;
+          repeatDeletes.push({
+            start: cue[0].start,
+            end: cue[cue.length - 1].end,
+            reason: 'retake-cue',
+            kind: 'repeat',
+            text: sentenceText(cue),
+          });
+          used[sentences.indexOf(cue)] = true;
+        }
+        used[i] = true;
+        matched = true;
+        break;
+      }
+      const aChars = charCount(ta);
+      const bChars = charCount(tb);
+      const shortEnough = a.length <= (options.falseStartMaxWords || 4) || aChars <= (options.falseStartMaxChars || 12);
+      if (shortEnough && bChars > aChars && gap <= (options.falseStartGap ?? 4) + 1e-9) {
+        const sa = normalizeToken(ta);
+        const sb = normalizeToken(tb);
+        const prefix = sa && sb.startsWith(sa);
+        const head = sentenceText(b.slice(0, Math.min(b.length, a.length + 2)));
+        if (prefix || retakeSimilar(ta, head, 0.72)) {
+          repeatDeletes.push({
+            start: a[0].start,
+            end: a[a.length - 1].end,
+            reason: 'false-start',
+            kind: 'false-start',
+            text: ta,
+          });
+          for (const cue of mid) {
+            if (!isRetakeCue(cue)) continue;
+            repeatDeletes.push({
+              start: cue[0].start,
+              end: cue[cue.length - 1].end,
+              reason: 'retake-cue',
+              kind: 'repeat',
+              text: sentenceText(cue),
+            });
+          }
+          used[i] = true;
+          matched = true;
+          break;
+        }
+      }
+    }
+    void matched;
+  }
+  return repeatDeletes;
+}
+
+/**
+ * @param {unknown} transcript
+ * @param {Partial<typeof DEFAULT_PLAN_OPTIONS> & { duration?: number }} [opts]
+ */
+export function planCuts(transcript, opts = {}) {
+  const options = { ...DEFAULT_PLAN_OPTIONS, ...opts };
+  const words = normalizeWords(transcript);
+  const duration = Number.isFinite(opts.duration)
+    ? opts.duration
+    : (words.length ? Math.max(words[words.length - 1].end, opts.duration || 0) : (opts.duration || 0));
+
+  const fillerDeletes = collectFillerDeletes(words, options);
+  const ngramDeletes = collectNgramRepeats(words, fillerDeletes, options);
+  const remaining = words.filter((w) => !coveredBy([...fillerDeletes, ...ngramDeletes], w));
+  const sentences = groupSentences(remaining, options);
+  const sentenceDeletes = collectSentenceRetakes(sentences, options);
+
+  const structuralDeletes = mergeRanges([...ngramDeletes, ...sentenceDeletes]);
+  const structuralWordCount = words.filter((w) => coveredBy(structuralDeletes, w)).length;
+  const structuralRatio = words.length ? structuralWordCount / words.length : 0;
+  const messy = structuralDeletes.length >= options.messyFlagMinDeletes && structuralRatio >= options.messyDeleteWordRatio;
+
+  /** @type {{type:string,message:string,ranges?:unknown[]}[]} */
+  const flags = [];
+  if (messy) {
+    flags.push({
+      type: 'messy-logic',
+      message: '口播里重复和说错重来比较多。已剪掉明显的重复、半句重来和口头禅，请再看一遍方案确认。',
+      ranges: structuralDeletes,
+    });
+  }
+
+  const appliedWordDeletes = mergeRanges([...fillerDeletes, ...structuralDeletes]);
+  const silenceDeletes = trimLongSilences(words, duration, appliedWordDeletes, options);
+
+  const deleteEvents = [...fillerDeletes, ...structuralDeletes, ...silenceDeletes]
     .sort((a, b) => a.start - b.start || a.end - b.end);
   const deletes = mergeRanges(deleteEvents);
+  const keptWords = words.filter((w) => !coveredBy(deletes, w));
   let keeps = keepRangesFromDeletes(deletes, duration);
   keeps = dropEmptyEdgeKeeps(keeps, keptWords);
   const cleanWords = mapWordsToClean(keptWords, keeps);
@@ -382,6 +557,10 @@ export function planCuts(transcript, opts = {}) {
       naturalPauseMax: options.naturalPauseMax,
       longSilence: options.longSilence,
       keepSilence: options.keepSilence,
+      sentenceRepeatSimilarity: options.sentenceRepeatSimilarity,
+      sentenceRepeatGap: options.sentenceRepeatGap,
+      falseStartMaxChars: options.falseStartMaxChars,
+      falseStartGap: options.falseStartGap,
     },
     sourceDuration: duration,
     cleanDuration,
@@ -404,7 +583,6 @@ function looksMostlyCjk(words) {
   return cjk >= text.length * 0.3;
 }
 
-
 function dropEmptyEdgeKeeps(keeps, words) {
   const hasWord = (k) => words.some((w) => w.end > k.start + 1e-4 && w.start < k.end - 1e-4);
   let list = keeps.slice();
@@ -413,24 +591,28 @@ function dropEmptyEdgeKeeps(keeps, words) {
   return list;
 }
 
-
 /**
  * Rebuild keeps / clean words after extra source-time deletes are added.
- * Used by the LLM refinement pass.
+ * Re-trims long silences between the remaining kept words so a deleted
+ * repeat or filler does not leave a combined dead gap.
  */
-export function recomputePlanFromDeletes(plan, deleteEvents, sourceWords) {
+export function recomputePlanFromDeletes(plan, deleteEvents, sourceWords, options = {}) {
   const duration = Number(plan.sourceDuration) || 0;
   const words = sourceWords || [];
-  const events = mergeRanges(deleteEvents || []);
-  let keeps = keepRangesFromDeletes(events, duration);
-  const keptWords = words.filter((w) => !events.some((d) => w.start >= d.start - 1e-4 && w.end <= d.end + 1e-4));
+  const opts = { ...DEFAULT_PLAN_OPTIONS, ...(plan.options || {}), ...options };
+  const contentEvents = (deleteEvents || []).filter((d) => !isSilenceDelete(d));
+  const silenceDeletes = trimLongSilences(words, duration, contentEvents, opts);
+  const events = [...contentEvents, ...silenceDeletes].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = mergeRanges(events);
+  const keptWords = words.filter((w) => !coveredBy(merged, w));
+  let keeps = keepRangesFromDeletes(merged, duration);
   keeps = dropEmptyEdgeKeeps(keeps, keptWords);
   const cleanWords = mapWordsToClean(keptWords, keeps);
   const cleanDuration = keeps.reduce((s, k) => s + (k.end - k.start), 0);
   return {
     ...plan,
-    deletes: events,
-    deleteEvents: deleteEvents || [],
+    deletes: merged,
+    deleteEvents: events,
     keeps,
     words: cleanWords,
     cleanDuration,
@@ -453,7 +635,9 @@ export function formatPlanSummary(plan) {
     `保留 ${plan.keeps.length} 段，删除 ${del.length} 段（${reasons}）`,
     `词数 ${plan.sourceWordCount} → ${plan.cleanWordCount}`,
   ];
-  if (plan.needsReview) lines.push('需要人工看方案：逻辑标记为较乱，重复/说错重来未硬剪。');
+  if (plan.needsReview) {
+    lines.push('需要人工看方案：口播重复较多，已剪掉明显的重复和口头禅，请再确认。');
+  }
   for (const f of plan.flags || []) lines.push(`标记：${f.message}`);
   return lines.join('\n');
 }

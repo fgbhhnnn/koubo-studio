@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes } from '../src/llm.mjs';
-import { planCuts } from '../src/plan.mjs';
+import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes, formatWordTimedTranscript, chunkWordWindows, buildUserMessage, LLM_MAX_TOKENS } from '../src/llm.mjs';
+import { planCuts, DEFAULT_PLAN_OPTIONS } from '../src/plan.mjs';
 
 const words = {
   text: '今天我们来讲方法。嗯 下一步开始。',
@@ -73,7 +73,7 @@ test('a smooth verdict can add a conservative extra delete and recompute keeps',
   assert.notDeepEqual(out.keeps, before);
 });
 
-test('a messy verdict is flagged and does not apply extra hard cuts', async () => {
+test('a messy verdict is flagged but still applies additionalDeletes', async () => {
   const plan = planCuts(words, { duration: 6 });
   const out = await refinePlanWithLlm(plan, {
     env,
@@ -81,14 +81,15 @@ test('a messy verdict is flagged and does not apply extra hard cuts', async () =
     fetchImpl: mockChat(JSON.stringify({
       smooth: false,
       needsReview: true,
-      reason: '结构较乱，不要硬剪。',
-      additionalDeletes: [{ start: 0.2, end: 2.1, reason: 'reorder', text: '今天我们来讲方法。' }],
+      reason: '结构较乱，但明显重复仍应剪。',
+      additionalDeletes: [{ start: 3.4, end: 3.9, reason: 'repeat', text: '开始。' }],
     })),
   });
   assert.equal(out.llm.used, true);
   assert.equal(out.needsReview, true);
   assert.ok(out.flags.some((f) => f.type === 'messy-logic'));
-  assert.equal(out.deletes.some((d) => d.start <= 0.2 && d.end >= 2.0 && String(d.reason).includes('reorder')), false);
+  assert.ok(out.deletes.some((d) => d.start <= 3.41 && d.end >= 3.89));
+  assert.equal(out.cleanTranscript.includes('开始'), false);
   assert.match(out.cleanTranscript, /今天我们来讲方法/);
 });
 
@@ -112,4 +113,113 @@ test('HTTP failures are sanitized and do not throw', async () => {
 test('normalizeExtraDeletes drops invalid ranges', () => {
   assert.equal(normalizeExtraDeletes([{ start: 3, end: 1 }, { start: 'x', end: 2 }], 10).length, 0);
   assert.equal(normalizeExtraDeletes([{ start: 1, end: 2, reason: 'filler' }], 10)[0].end, 2);
+});
+
+test('the LLM prompt includes word indices and exact timestamps', () => {
+  const plan = planCuts(words, { duration: 6 });
+  const sourceWords = words.words;
+  const msg = JSON.parse(buildUserMessage(plan, words, sourceWords));
+  assert.match(msg.wordTimedTranscript, /\[0 0\.20-0\.50 今天\]/);
+  assert.match(msg.wordTimedTranscript, /\[5 2\.30-2\.50 嗯\]/);
+  assert.equal(msg.window.startIdx, 0);
+  assert.equal(msg.window.endIdx, sourceWords.length - 1);
+});
+
+test('formatWordTimedTranscript annotates pauses between utterances', () => {
+  const text = formatWordTimedTranscript([
+    { text: '先', start: 0.2, end: 0.4 },
+    { text: '走', start: 1.8, end: 2.0 },
+  ]);
+  assert.match(text, /\[0 0\.20-0\.40 先\]/);
+  assert.match(text, /\(pause 1\.40s\)/);
+  assert.match(text, /\[1 1\.80-2\.00 走\]/);
+});
+
+test('chunkWordWindows splits long transcripts with overlap', () => {
+  const words = Array.from({ length: 1200 }, (_, i) => ({ text: '字', start: i * 0.1, end: i * 0.1 + 0.08, type: 'word' }));
+  const windows = chunkWordWindows(words, { size: 500, overlap: 80 });
+  assert.ok(windows.length >= 3);
+  assert.equal(windows[0].startIdx, 0);
+  assert.equal(windows[0].endIdx, 499);
+  assert.equal(windows[1].startIdx, 500 - 80);
+  assert.equal(windows.at(-1).endIdx, 1199);
+  // overlap so a retake on a boundary is visible in two windows
+  assert.ok(windows[1].startIdx < windows[0].endIdx);
+});
+
+test('startIdx/endIdx deletes snap to exact word timestamps', () => {
+  const source = words.words;
+  const extras = normalizeExtraDeletes(
+    [{ startIdx: 5, endIdx: 5, reason: 'filler', text: '嗯' }],
+    6,
+    source,
+  );
+  assert.equal(extras.length, 1);
+  assert.equal(extras[0].start, 2.3);
+  assert.equal(extras[0].end, 2.5);
+});
+
+test('legacy additionalDeletes start/end timestamps still work', () => {
+  const extras = normalizeExtraDeletes([{ start: 1, end: 2, reason: 'filler' }], 10);
+  assert.equal(extras[0].start, 1);
+  assert.equal(extras[0].end, 2);
+});
+
+test('a startIdx delete is applied and newly exposed silence is re-trimmed', async () => {
+  const transcript = {
+    audio_duration_secs: 4,
+    words: [
+      { text: '先', start: 0.2, end: 0.4, type: 'word' },
+      { text: '卡', start: 0.55, end: 0.75, type: 'word' },
+      { text: '走', start: 1.5, end: 1.7, type: 'word' },
+    ],
+  };
+  const plan = planCuts(transcript, { duration: 4 });
+  // 0.75 → 1.5 is 0.75s, already above longSilence, but deleting 卡 opens 0.4→1.5
+  const capture = {};
+  const out = await refinePlanWithLlm(plan, {
+    env,
+    transcript,
+    fetchImpl: mockChat(JSON.stringify({
+      smooth: true,
+      needsReview: false,
+      reason: '去掉口吃。',
+      additionalDeletes: [{ startIdx: 1, endIdx: 1, reason: 'stutter', text: '卡' }],
+    }), capture),
+  });
+  assert.equal(out.cleanTranscript.includes('卡'), false);
+  assert.match(out.cleanTranscript, /先走/);
+  const events = out.deleteEvents || out.deletes;
+  const silence = events.find((d) => String(d.reason) === 'long-silence' && d.start >= 0.39 && d.end <= 1.51);
+  assert.ok(silence, 'the gap left by 卡 must be re-trimmed');
+  assert.ok(Math.abs(silence.start - (0.4 + DEFAULT_PLAN_OPTIONS.keepSilence)) < 0.05);
+  assert.ok(capture.body.max_tokens >= LLM_MAX_TOKENS);
+  assert.match(capture.body.messages[1].content, /wordTimedTranscript/);
+});
+
+test('long transcripts are sent in overlapping chunks', async () => {
+  const many = {
+    audio_duration_secs: 80,
+    words: Array.from({ length: 700 }, (_, i) => ({ text: '字', start: i * 0.1, end: i * 0.1 + 0.08, type: 'word' })),
+  };
+  const plan = planCuts(many, { duration: 80 });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ choices: [{ message: { content: '{"smooth":true,"needsReview":false,"additionalDeletes":[]}' } }] });
+      },
+    };
+  };
+  const out = await refinePlanWithLlm(plan, { env, transcript: many, fetchImpl, windowSize: 500, windowOverlap: 80 });
+  assert.equal(out.llm.used, true);
+  assert.ok(calls.length >= 2, `expected multiple windows, got ${calls.length}`);
+  const w0 = JSON.parse(calls[0].messages[1].content).window;
+  const w1 = JSON.parse(calls[1].messages[1].content).window;
+  assert.equal(w0.startIdx, 0);
+  assert.ok(w1.startIdx < w0.endIdx);
+  assert.ok(calls.every((c) => c.max_tokens >= LLM_MAX_TOKENS));
 });

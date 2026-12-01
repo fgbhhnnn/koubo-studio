@@ -118,7 +118,7 @@ export async function ingestTalkingHead(opts) {
   const planPath = join(outDir, 'koubo', 'plan.json');
   await writeFile(planPath, JSON.stringify(plan, null, 2) + '\n', 'utf8');
   say('plan', formatPlanSummary(plan));
-  if (plan.needsReview) say('plan', '注意：方案已标记为需要审看，重复/说错重来未硬剪。');
+  if (plan.needsReview) say('plan', '注意：方案已标记为需要审看。明显的重复和口头禅已剪掉，请再确认。');
 
   const cleanPath = join(outDir, 'assets', 'talking-clean.mp4');
   say('cut', `正在按方案裁切干净口播轨（${plan.keeps.length} 段）…`);
