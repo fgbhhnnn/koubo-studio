@@ -5,23 +5,36 @@
  * Model: KOUBO_LLM_MODEL (default gpt6.2sol, resolved to the gateway id).
  * Without a key, the rule plan is returned unchanged.
  * Never log the key.
+ *
+ * The model sees the complete source word list with indices and exact
+ * timestamps so it can mark NG retakes, stutters and fillers by word
+ * index. Long transcripts are split into overlapping windows.
  */
 import { hasLlmKey, llmConfig, chatCompletions, sanitizeErrorBody } from './openai-compat.mjs';
 import { normalizeWords, recomputePlanFromDeletes } from './plan.mjs';
 
 export { hasLlmKey };
 
-const SYSTEM = `你是口播剪辑顾问。你会看到规则引擎已经给出的保留/删除方案。请判断整理后的口播在逻辑上是否顺畅，是否还需要合并或微调，但不要重排镜头顺序。
+export const LLM_WORD_WINDOW = 500;
+export const LLM_WORD_OVERLAP = 80;
+export const LLM_MAX_TOKENS = 4096;
+
+const SYSTEM = `你是口播剪辑顾问。你会看到带逐词时间码和词序号的完整转写，以及规则引擎已经给出的删除方案。请在此基础上补出仍应剪掉的片段，不要重排镜头顺序。
 
 硬性规则：
-- 时间码都是源视频秒数。
-- 词与词之间 0.3～0.5 秒的自然停顿必须保留，不要当成卡顿去剪。
-- 可以建议再剪掉明显的「嗯啊」口头禅、重复句、说错重来、过长死寂。
-- 如果整体逻辑较乱、需要改结构或重排，把 needsReview 设为 true，并且不要输出 additionalDeletes（不要硬剪）。
+- 时间码都是源视频秒数；词序号是 0 起的源词下标，闭区间。
+- 删除时优先给出 startIdx 与 endIdx（闭区间）。系统会把它们对齐到这些词的精确起止时间，不要自己估算秒数。也可以同时给 start/end 秒数。
+- 词与词之间 0.2～0.5 秒的自然停顿必须保留，不要当成卡顿去剪。
+- 必须主动标出这些应删内容（即使整段口播 NG 很多、比较乱，也不要放弃不剪）：
+  1. NG 重来 / 重复句 / 只说了一半的假开头：只保留最后一次完整、最好的那遍，删掉前面中断或重复的遍，以及「不对/重来/再来/算了」这类重来标记。
+  2. 口吃和叠词，例如「这个这个」「就是就是」「我我我想说」。
+  3. 口头禅和犹豫停顿：嗯、啊、呃、额，以及作为拖延而不是句法成分的「那个」「就是」。
+- 不要删正常叙事、完整句子，或作为语法一部分的「就是/然后」。
+- needsReview 只是提示标记：仅当内容真正语无伦次、需要改结构或重排时设为 true。即使 needsReview 为 true，也必须把上面这些明显该剪的片段写进 additionalDeletes，不要因为 NG 多就输出空删除。
 - 只返回一个 JSON 对象，不要 Markdown，不要解释。
 
 JSON 形状：
-{"smooth":true,"needsReview":false,"reason":"简短中文说明","additionalDeletes":[{"start":0,"end":0,"reason":"filler","text":""}]}`;
+{"smooth":true,"needsReview":false,"reason":"简短中文说明","additionalDeletes":[{"startIdx":0,"endIdx":3,"reason":"retake","text":""}]}`;
 
 /**
  * @param {object} plan
@@ -34,9 +47,6 @@ JSON 形状：
 export async function refinePlanWithLlm(plan, opts = {}) {
   const env = opts.env || process.env;
   if (typeof opts.refiner === 'function') {
-    if (!hasLlmKey(env) && !opts.refiner) {
-      return { ...plan, llm: { used: false, reason: 'no-key' } };
-    }
     const refined = await opts.refiner(plan, { transcript: opts.transcript, env: redact(env) });
     if (refined && typeof refined === 'object') {
       return { ...refined, engine: refined.engine || 'rules+llm', llm: { used: true, reason: 'refiner' } };
@@ -50,27 +60,53 @@ export async function refinePlanWithLlm(plan, opts = {}) {
     return { ...plan, llm: { used: false, reason: 'no-base-url' } };
   }
 
+  const sourceWords = normalizeWords(opts.transcript);
   try {
-    const user = buildUserMessage(plan, opts.transcript);
-    const { content, model } = await chatCompletions({
-      env,
-      fetchImpl: opts.fetchImpl,
-      messages: [
-        { role: 'system', content: SYSTEM },
-        { role: 'user', content: user },
-      ],
-      temperature: 0,
-      maxTokens: 1200,
+    const windows = chunkWordWindows(sourceWords, {
+      size: opts.windowSize || LLM_WORD_WINDOW,
+      overlap: opts.windowOverlap || LLM_WORD_OVERLAP,
     });
-    const verdict = parseVerdict(content);
-    if (!verdict) {
+    const collected = [];
+    const notes = [];
+    let model;
+    let anyParsed = false;
+    let anyNeedsReview = Boolean(plan.needsReview);
+    for (const win of windows) {
+      const user = buildUserMessage(plan, opts.transcript, sourceWords, win);
+      const { content, model: usedModel } = await chatCompletions({
+        env,
+        fetchImpl: opts.fetchImpl,
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: user },
+        ],
+        temperature: 0,
+        maxTokens: opts.maxTokens || LLM_MAX_TOKENS,
+      });
+      model = usedModel || model;
+      const verdict = parseVerdict(content);
+      if (!verdict) {
+        notes.push(`window ${win.startIdx}-${win.endIdx} unparsed`);
+        continue;
+      }
+      anyParsed = true;
+      if (verdict.needsReview || verdict.smooth === false) anyNeedsReview = true;
+      if (typeof verdict.reason === 'string' && verdict.reason) notes.push(verdict.reason.slice(0, 400));
+      collected.push(...normalizeExtraDeletes(verdict.additionalDeletes, plan.sourceDuration, sourceWords));
+    }
+    if (!anyParsed) {
       return {
         ...plan,
         engine: 'rules',
         llm: { used: true, reason: 'unparsed', model, note: '模型返回无法解析为 JSON，已保留规则方案。' },
       };
     }
-    return applyVerdict(plan, verdict, opts.transcript, model);
+    const verdict = {
+      needsReview: anyNeedsReview,
+      reason: notes.filter(Boolean).join('；').slice(0, 400),
+      additionalDeletes: collected,
+    };
+    return applyVerdict(plan, verdict, opts.transcript, model, sourceWords);
   } catch (err) {
     const status = err.status ? `HTTP ${err.status}` : err.code || 'error';
     return {
@@ -86,13 +122,70 @@ export async function refinePlanWithLlm(plan, opts = {}) {
   }
 }
 
-function buildUserMessage(plan, transcript) {
-  const events = (plan.deleteEvents || plan.deletes || []).map((d) => ({
-    start: Number(d.start?.toFixed?.(2) ?? d.start),
-    end: Number(d.end?.toFixed?.(2) ?? d.end),
-    reason: d.reason || d.kind,
-    text: d.text || '',
-  }));
+/**
+ * Compact per-word transcript with global indices and exact timestamps,
+ * grouped into utterance lines with pause annotations.
+ */
+export function formatWordTimedTranscript(words, { pauseGap = 0.5, from = 0, to } = {}) {
+  const list = words || [];
+  const end = to == null ? list.length - 1 : to;
+  const lines = [];
+  let buf = [];
+  const flush = () => {
+    if (buf.length) lines.push(buf.join(' '));
+    buf = [];
+  };
+  let prev;
+  for (let i = Math.max(0, from); i <= end && i < list.length; i++) {
+    const w = list[i];
+    if (prev) {
+      const gap = w.start - prev.end;
+      if (gap >= pauseGap) {
+        flush();
+        lines.push(`(pause ${gap.toFixed(2)}s)`);
+      }
+    }
+    const text = String(w.text || '').replace(/\s+/g, '');
+    buf.push(`[${i} ${fmtTime(w.start)}-${fmtTime(w.end)} ${text}]`);
+    prev = w;
+  }
+  flush();
+  return lines.join('\n');
+}
+
+function fmtTime(t) {
+  const n = Number(t);
+  if (!Number.isFinite(n)) return '0.00';
+  return n.toFixed(2);
+}
+
+export function chunkWordWindows(words, { size = LLM_WORD_WINDOW, overlap = LLM_WORD_OVERLAP } = {}) {
+  const n = (words || []).length;
+  if (n === 0) return [{ startIdx: 0, endIdx: -1 }];
+  if (n <= size + Math.floor(overlap / 2)) return [{ startIdx: 0, endIdx: n - 1 }];
+  const windows = [];
+  let i = 0;
+  while (i < n) {
+    const startIdx = i;
+    const endIdx = Math.min(n - 1, i + size - 1);
+    windows.push({ startIdx, endIdx });
+    if (endIdx >= n - 1) break;
+    i = Math.max(i + 1, endIdx + 1 - overlap);
+  }
+  return windows;
+}
+
+export function buildUserMessage(plan, transcript, sourceWords, window) {
+  const words = sourceWords || normalizeWords(transcript);
+  const win = window || { startIdx: 0, endIdx: words.length - 1 };
+  const events = (plan.deleteEvents || plan.deletes || [])
+    .filter((d) => rangesOverlap(d, words[win.startIdx], words[win.endIdx]))
+    .map((d) => ({
+      start: Number(d.start?.toFixed?.(2) ?? d.start),
+      end: Number(d.end?.toFixed?.(2) ?? d.end),
+      reason: d.reason || d.kind,
+      text: d.text || '',
+    }));
   const text = typeof transcript === 'string'
     ? transcript
     : (transcript?.text || plan.sourceTranscript || plan.cleanTranscript || '');
@@ -100,11 +193,18 @@ function buildUserMessage(plan, transcript) {
     sourceDuration: plan.sourceDuration,
     cleanDuration: plan.cleanDuration,
     alreadyNeedsReview: Boolean(plan.needsReview),
+    window: { startIdx: win.startIdx, endIdx: win.endIdx, wordCount: words.length },
     sourceTranscript: text,
     cleanTranscript: plan.cleanTranscript || '',
+    wordTimedTranscript: formatWordTimedTranscript(words, { from: win.startIdx, to: win.endIdx }),
     ruleDeletes: events,
   };
   return JSON.stringify(payload);
+}
+
+function rangesOverlap(d, first, last) {
+  if (!d || !first || !last) return true;
+  return !(d.end < first.start - 1e-4 || d.start > last.end + 1e-4);
 }
 
 export function parseVerdict(content) {
@@ -120,18 +220,40 @@ export function parseVerdict(content) {
     if (!obj || typeof obj !== 'object') return null;
     return obj;
   } catch {
-    return null;
+    // Truncated JSON: try to salvage a trailing additionalDeletes array.
+    try {
+      const sliced = jsonText.slice(start);
+      const key = '"additionalDeletes"';
+      const at = sliced.lastIndexOf(key);
+      if (at < 0) return null;
+      const arrStart = sliced.indexOf('[', at);
+      if (arrStart < 0) return null;
+      let depth = 0, endArr = -1;
+      for (let i = arrStart; i < sliced.length; i++) {
+        const ch = sliced[i];
+        if (ch === '[') depth += 1;
+        else if (ch === ']') {
+          depth -= 1;
+          if (depth === 0) { endArr = i; break; }
+        }
+      }
+      if (endArr < 0) return null;
+      const arr = JSON.parse(sliced.slice(arrStart, endArr + 1));
+      return { smooth: true, needsReview: false, reason: 'truncated', additionalDeletes: arr };
+    } catch {
+      return null;
+    }
   }
 }
 
-function applyVerdict(plan, verdict, transcript, model) {
+function applyVerdict(plan, verdict, transcript, model, sourceWords) {
   const needsReview = Boolean(verdict.needsReview) || verdict.smooth === false;
   const reason = typeof verdict.reason === 'string' ? verdict.reason.slice(0, 400) : '';
   const flags = [...(plan.flags || [])];
   if (needsReview && !flags.some((f) => f.type === 'messy-logic')) {
     flags.push({
       type: 'messy-logic',
-      message: reason || '大模型认为口播逻辑较乱，已保留规则方案，没有追加硬剪。请先看方案再决定是否重剪。',
+      message: reason || '大模型认为口播逻辑较乱，已剪掉明显的重复和口头禅，请再看一遍方案确认。',
     });
   }
 
@@ -148,22 +270,19 @@ function applyVerdict(plan, verdict, transcript, model) {
     },
   };
 
-  if (needsReview) return next;
-
-  const extras = normalizeExtraDeletes(verdict.additionalDeletes, plan.sourceDuration);
+  const words = sourceWords || normalizeWords(transcript) || [];
+  const extras = normalizeExtraDeletes(verdict.additionalDeletes, plan.sourceDuration, words);
   if (!extras.length) return next;
-
-  const sourceWords = normalizeWords(transcript) || [];
-  if (!sourceWords.length) {
-    next.llm = { ...next.llm, reason: 'ok-no-source-words', note: reason };
+  if (!words.length) {
+    next.llm = { ...next.llm, reason: needsReview ? 'review' : 'ok-no-source-words', note: reason };
     return next;
   }
   const events = [...(plan.deleteEvents || plan.deletes || []), ...extras];
-  next = recomputePlanFromDeletes(next, events, sourceWords);
+  next = recomputePlanFromDeletes(next, events, words);
   next.engine = 'rules+llm';
   next.llm = {
     used: true,
-    reason: 'ok',
+    reason: needsReview ? 'review' : 'ok',
     model,
     note: reason,
     extraDeletes: extras.length,
@@ -171,18 +290,34 @@ function applyVerdict(plan, verdict, transcript, model) {
   return next;
 }
 
-export function normalizeExtraDeletes(list, duration) {
+/**
+ * Normalize model-proposed deletes. Prefer startIdx/endIdx (inclusive,
+ * 0-based into the source word list) and snap them to exact word times.
+ * Legacy {start, end} timestamp ranges are still accepted.
+ */
+export function normalizeExtraDeletes(list, duration, sourceWords = []) {
   if (!Array.isArray(list)) return [];
   const out = [];
   const cap = Number(duration) || 0;
+  const words = Array.isArray(sourceWords) ? sourceWords : [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
-    const start = Number(item.start);
-    const end = Number(item.end);
+    let start = Number(item.start);
+    let end = Number(item.end);
+    const hasIdx = Number.isInteger(item.startIdx) || Number.isInteger(item.endIdx)
+      || Number.isInteger(item.start_idx) || Number.isInteger(item.end_idx);
+    if (hasIdx && words.length) {
+      const loIdx = clampIdx(item.startIdx ?? item.start_idx ?? 0, words.length);
+      const hiIdx = clampIdx(item.endIdx ?? item.end_idx ?? loIdx, words.length);
+      const a = Math.min(loIdx, hiIdx);
+      const b = Math.max(loIdx, hiIdx);
+      start = words[a].start;
+      end = words[b].end;
+    }
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
     const lo = Math.max(0, start);
     const hi = cap ? Math.min(cap, end) : end;
-    if (hi - lo < 0.04) continue;
+    if (hi - lo < 0.02) continue;
     out.push({
       start: lo,
       end: hi,
@@ -192,6 +327,12 @@ export function normalizeExtraDeletes(list, duration) {
     });
   }
   return out;
+}
+
+function clampIdx(value, n) {
+  const i = Number(value);
+  if (!Number.isFinite(i)) return 0;
+  return Math.max(0, Math.min(n - 1, Math.trunc(i)));
 }
 
 function redact(env) {
