@@ -81,3 +81,16 @@ export function ensureTalkLive(v, want, exact) {
 export const TALK_LIVE_PAGE_RUNTIME = [talkSeekNeeded, guardTalkLiveLoad, ensureTalkLive]
   .map((fn) => fn.toString())
   .join('\n');
+
+/**
+ * The talking-head clock for this element. Already-ingested unit pages never
+ * wrote `_talkWant`; they do set CONFIG.filmTime in frame(). Prefer that, or
+ * a stale first kick keeps getting reused and the cam is sought backwards.
+ */
+export function talkTimeOf(v, win) {
+  const filmT = Number(win?.CONFIG?.filmTime);
+  if (Number.isFinite(filmT)) return filmT;
+  if (Number.isFinite(v?._talkWant)) return v._talkWant;
+  const here = Number(v?.currentTime);
+  return Number.isFinite(here) ? here : undefined;
+}
