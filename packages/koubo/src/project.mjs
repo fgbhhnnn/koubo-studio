@@ -16,7 +16,7 @@ import {
   renderEvidencePlate,
   EVIDENCE_PLATE_KEYS,
 } from '@koubo/templates';
-import { prepareTalkFace, remapUnitsSfx, mixUnitSfx } from './adu-runtime.mjs';
+import { prepareTalkFace, ensureFaceTrackSize, remapUnitsSfx, mixUnitSfx } from './adu-runtime.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** @deprecated use TEMPLATES_ROOT from @koubo/templates */
@@ -118,6 +118,8 @@ export async function buildProject(opts) {
         env: opts.env || process.env,
       });
       faceTrack = prepared.track || null;
+      const talkFile = existsSync(talkAbs) ? talkAbs : opts.cleanVideo;
+      faceTrack = await ensureFaceTrackSize(faceTrack, talkFile, opts.env || process.env);
     }
     units = await embedClassicUnits(outDir, {
       duration,

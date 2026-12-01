@@ -7,7 +7,7 @@ import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { clearVideoEffects, drawVideoEffects, hideVideoEffects, suspendVideoEffects, retryVideoEffects, videoEffectsOn, videoEffectsState, setVideoPreview, clearVideoAnalysisCache } from './video-effects.mjs';
 import { clearVideoLut, drawVideoLut, setVideoSplit, hideVideoLut } from './video-lut.mjs';
-import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, talkTimeOf, TALK_EXACT_EPS } from './talk-live.mjs';
+import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, talkTimeOf, layoutTalkLive, TALK_EXACT_EPS } from './talk-live.mjs';
 
 /* the file as written (without what the host puts in it), read as every reader reads it. A load Studio drops while it
    reads (the film loaded again behind the picture) has the read cut: it reads again a moment later, which a page
@@ -1887,6 +1887,10 @@ async function drawClip(c, t, live, play, turn, coming, going) {
       else loadPageVideo(v, false);
     }
   }
+  /* already-ingested pages still bake camAt() with object-fit:fill and a
+     720×1280 fallback; rewrite after frame() so a 16:9 talking-head is never
+     squished, without a load() or a seek. */
+  for (const v of win.document.querySelectorAll('video.talk-live')) layoutTalkLive(v);
   c.drawn = true;
   override(c, c.preview ?? c.overrides, filmKeyframes);
   held(c, local);
@@ -1894,6 +1898,7 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   if (!live && await overrideFonts(c)) {
     await c.child.frame(local);
     c.win.filmHost?.settle?.(local);
+    for (const v of c.win.document.querySelectorAll('video.talk-live')) layoutTalkLive(v);
     held(c, local);
   }
 }
