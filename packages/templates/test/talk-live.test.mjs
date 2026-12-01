@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureTalkLive, guardTalkLiveLoad, TALK_LIVE_PAGE_RUNTIME } from '../talk-live.mjs';
+import { ensureTalkLive, guardTalkLiveLoad, talkTimeOf, TALK_LIVE_PAGE_RUNTIME } from '../talk-live.mjs';
 import { renderUnitPage } from '../index.mjs';
 
 function fakeVideo(t = 0) {
@@ -155,4 +155,13 @@ test('ensureTalkLive plus a page-level load() loop still loads once', () => {
     v.load();
   }
   assert.equal(v.loads, 1);
+});
+
+test('talkTimeOf prefers the page filmTime over a stale first-kick _talkWant', () => {
+  const v = fakeVideo(1.001);
+  v._talkWant = 1.001;
+  assert.equal(talkTimeOf(v, { CONFIG: { filmTime: 4.8 } }), 4.8);
+  assert.equal(talkTimeOf(v, { CONFIG: {} }), 1.001);
+  const bare = fakeVideo(2.5);
+  assert.equal(talkTimeOf(bare, {}), 2.5);
 });

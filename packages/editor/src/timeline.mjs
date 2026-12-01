@@ -7,7 +7,7 @@ import { override, restore } from './overrides.mjs';
 import { CAPTION_BASE_CSS, cueCss, cueLayout, cueNodes, readVtt, regionBox } from './captions.mjs';
 import { clearVideoEffects, drawVideoEffects, hideVideoEffects, suspendVideoEffects, retryVideoEffects, videoEffectsOn, videoEffectsState, setVideoPreview, clearVideoAnalysisCache } from './video-effects.mjs';
 import { clearVideoLut, drawVideoLut, setVideoSplit, hideVideoLut } from './video-lut.mjs';
-import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, TALK_EXACT_EPS } from './talk-live.mjs';
+import { ensureTalkLive, guardTalkLiveLoad, talkSeekNeeded, talkTimeOf, TALK_EXACT_EPS } from './talk-live.mjs';
 
 /* the file as written (without what the host puts in it), read as every reader reads it. A load Studio drops while it
    reads (the film loaded again behind the picture) has the read cut: it reads again a moment later, which a page
@@ -426,8 +426,77 @@ const videoSeen = { shown: 0, unshown: 0 };
  * back to empty #111.
  */
 function loadPageVideo(v, exact) {
-  const want = Number.isFinite(v?._talkWant) ? v._talkWant : v?.currentTime;
+  const want = talkTimeOf(v, v?.ownerDocument?.defaultView);
   ensureTalkLive(v, want, exact);
+}
+
+/**
+ * During live playback, actually play the talking-head PIP (muted) and keep
+ * it on the film clock. Seeking it every frame (or only when it drifts 0.5s)
+ * leaves it paused and looks like a choppy slideshow. Also marks it asked
+ * so idleFootage does not pause it just because the page stopped assigning
+ * currentTime (its 0.08s threshold plus the rolling spoofed getter).
+ */
+function driveTalkLive(v, want, play) {
+  if (!v || v.error) return;
+  if (Number.isFinite(want)) v._talkWant = Math.max(0, want);
+  const target = v._talkWant;
+  if (!Number.isFinite(target)) return;
+  guardTalkLiveLoad(v);
+  if (v.preload === 'none') v.preload = 'auto';
+  if (v.readyState === 0) {
+    try { v.load(); } catch { /* no source */ }
+  }
+  if (!play) {
+    ensureTalkLive(v, target, false);
+    return;
+  }
+  const win = v.ownerDocument?.defaultView;
+  const own = win?.__filmFootageTime;
+  const here = () => {
+    try { return Number(own ? own.get.call(v) : v.currentTime) || 0; } catch { return 0; }
+  };
+  const setTime = (t) => {
+    if (v.seeking && Math.abs((v._talkSeekingTo ?? NaN) - t) <= 0.08) return;
+    v._talkSeekingTo = t;
+    try {
+      if (own?.set) own.set.call(v, t);
+      else v.currentTime = t;
+    } catch { /* not ready */ }
+  };
+  let f = footage.get(v);
+  if (!f) {
+    footage.set(v, { own, want: target, t: play.t ?? null, seq: footageFrame, pace: play.rate ?? 1, rolling: false, steer: 0, off: 0, said: { seq: null, n: 0 } });
+    f = footage.get(v);
+  }
+  f.t = play.t ?? f.t;
+  f.want = target;
+  f.pace = play.rate ?? 1;
+  if (v.readyState < 1) return;
+  const dest = Math.max(0, target - ((play.t ?? target) - (play.now ?? target)));
+  const drift = here() - dest;
+  /* flag lives on the element: a WeakMap entry can miss if the page asked
+     first in another turn; seeking every frame keeps the PIP paused */
+  if (!v._talkRolling) {
+    if (Math.abs(drift) > 0.08 && !v.seeking) setTime(dest);
+    v._talkRolling = true;
+    f.rolling = true;
+    f.steer = 0;
+    f.off = 0;
+    footageRolling.add(v);
+  } else if (!v.seeking && (Math.abs(drift) > ROLL_SEEK || v.ended)) {
+    setTime(dest);
+    f.steer = 0;
+    f.off = 0;
+  } else if (!v.seeking && Math.abs(drift) > ROLL_STEER) { f.off = (f.off ?? 0) + 1; if (f.off >= 2) f.steer = drift > 0 ? -1 : 1; }
+  else { f.off = 0; if (Math.abs(drift) < ROLL_SETTLE) f.steer = 0; }
+  const rate = Math.max(MEDIA_RATE_MIN, Math.min(MEDIA_RATE_MAX, (play.rate ?? 1) * (1 + (f.steer ?? 0) * ROLL_NUDGE)));
+  if (Math.abs((v.playbackRate || 1) - rate) > 1e-4) v.playbackRate = rate;
+  v.muted = true;
+  if (v.paused && !v._talkPlayPending) {
+    v._talkPlayPending = true;
+    Promise.resolve(v.play()).catch(() => {}).finally(() => { v._talkPlayPending = false; });
+  }
 }
 
 function mediaShown(page) {
@@ -670,6 +739,9 @@ function steerFootage(win) {
   if (!proto || Object.hasOwn(proto, '__filmFootage')) return;
   const own = Object.getOwnPropertyDescriptor(proto, 'currentTime');
   Object.defineProperty(proto, '__filmFootage', { value: true });
+  /* unwrapped get/set: driveTalkLive uses these so a rolling spoofed getter
+     cannot hide the real playhead, and so we do not go through footageAsked */
+  try { Object.defineProperty(win, '__filmFootageTime', { value: own }); } catch { /* already set */ }
   Object.defineProperty(proto, 'currentTime', {
     configurable: true, enumerable: true,
     get() { const f = footage.get(this); return f?.rolling ? f.want : own.get.call(this); },
@@ -742,6 +814,16 @@ function footageAsked(v, want, own, win) {
     return 'drop';
   }
   f.seq = frame;
+  /* talk-live is rolled by driveTalkLive while the film plays. A page still
+     assigning currentTime (the 0.08s threshold on already-ingested pages)
+     must not pause that roll or seek every couple of frames. */
+  if (play && v.classList?.contains('talk-live')) {
+    f.want = want;
+    f.t = play.t;
+    f.pace = play.rate ?? f.pace;
+    /* drop the page's seek: driveTalkLive is already rolling this element */
+    return 'play';
+  }
   /* a later frame, still: sought as asked */
   if (!play) {
     /* already-ingested #14 unit pages assign currentTime on every paused frame();
@@ -789,12 +871,12 @@ function footageAsked(v, want, own, win) {
  */
 function footageStop(v, seek = true) {
   const f = footage.get(v);
-  if (!f?.rolling) return;
-  f.rolling = false;
-  f.pace = null;
+  if (!f?.rolling && !v?._talkRolling) return;
+  if (f) { f.rolling = false; f.pace = null; }
+  if (v) v._talkRolling = false;
   footageRolling.delete(v);
-  if (!v.paused) v.pause();
-  if (seek) f.own.set.call(v, f.want);
+  if (v && !v.paused) v.pause();
+  if (seek && f?.own) f.own.set.call(v, f.want);
 }
 
 /** The film stopped: every page video playing by itself stops where it was asked last. */
@@ -1784,14 +1866,27 @@ async function drawClip(c, t, live, play, turn, coming, going) {
   win.filmHost?.time?.(local);
   if (child.frameReadsOverrides) override(c, c.preview ?? c.overrides);
   /* a page's error says which clip and which of its own seconds, not only the film's t */
-  try { await child.frame(local); }
-  catch (e) { if (stale()) return false; throw new Error(`clip "${c.id}" (${c.src}) at its ${Number(local.toFixed(3))}s: ${e?.message ?? e}`); }
+  try {
+    const framed = child.frame(local);
+    /* live play: typography already ran inside frame(); do not await talkWait,
+       which can sit for seconds while the PIP is paused and drifting */
+    if (!play) await framed;
+    else if (framed && typeof framed.then === 'function') void framed.catch(() => {});
+  } catch (e) { if (stale()) return false; throw new Error(`clip "${c.id}" (${c.src}) at its ${Number(local.toFixed(3))}s: ${e?.message ?? e}`); }
   if (stale()) return false;
   win.filmHost?.settle?.(local);
   /* already-ingested unit pages still set preload=none and only currentTime;
-     kick a load so preview and look/export both get a picture, not a black cam */
+     kick a load so preview and look/export both get a picture, not a black cam.
+     While playing, roll the PIP instead of seeking it every frame. */
   if (!live) await mediaShown(win.document);
-  else for (const v of win.document.querySelectorAll('video.talk-live')) loadPageVideo(v, false);
+  else {
+    const talkT = talkTimeOf(null, win);
+    for (const v of win.document.querySelectorAll('video.talk-live')) {
+      const want = Number.isFinite(talkT) ? talkT : talkTimeOf(v, win);
+      if (play) driveTalkLive(v, want, footagePlay ?? play);
+      else loadPageVideo(v, false);
+    }
+  }
   c.drawn = true;
   override(c, c.preview ?? c.overrides, filmKeyframes);
   held(c, local);
