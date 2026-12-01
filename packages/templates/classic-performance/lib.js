@@ -166,7 +166,10 @@ function kouboFaceAt(clock) {
   const value = { cx: lerp(track.cx[i0], track.cx[i1], x), cy: lerp(track.cy[i0], track.cy[i1], x), h: lerp(track.h[i0], track.h[i1], x) };
   return Object.values(value).every(Number.isFinite) && value.h > 0 ? value : fallback;
 }
-function talkFrameSize() {
+function talkFrameSize(target) {
+  const vw = target && (target.videoWidth || target.naturalWidth) || 0;
+  const vh = target && (target.videoHeight || target.naturalHeight) || 0;
+  if (vw > 0 && vh > 0) return { w: vw, h: vh };
   const track = typeof CONFIG !== 'undefined' ? CONFIG.kouboFace : null;
   if (track && track.width > 0 && track.height > 0) return { w: track.width, h: track.height };
   return { w: 720, h: 1280 };
@@ -199,15 +202,17 @@ function camAt(e, t, o) {
   const target = live || e._img;
   if (k > 0 && target) {
     const f = faceAt(clock), W = box.offsetWidth, H = box.offsetHeight;
-    const size = talkFrameSize();
+    const size = talkFrameSize(target);
     // Zoom so the face height fills ~44% of the card, then centre on the face.
+    // object-fit:cover keeps the natural aspect even if size is still a fallback.
     const cover = Math.max(W / size.w, H / size.h), want = (H * .44) / (Math.max(f.h, .08) * size.h * cover);
     const z = lerp(1, clamp(want, 1, 2.6), k);
     const iw = size.w * cover * z, ih = size.h * cover * z;
     const ox = clamp(W / 2 - f.cx * iw, W - iw, 0), oy = clamp(H * .56 - f.cy * ih, H - ih, 0);
-    target.style.cssText = `position:absolute;left:${ox.toFixed(1)}px;top:${oy.toFixed(1)}px;width:${iw.toFixed(1)}px;height:${ih.toFixed(1)}px;max-width:none;object-fit:fill`;
+    target.style.cssText = `position:absolute;left:${ox.toFixed(1)}px;top:${oy.toFixed(1)}px;width:${iw.toFixed(1)}px;height:${ih.toFixed(1)}px;max-width:none;object-fit:cover`;
     if (live && e._img) e._img.style.opacity = '0';
-  } else if (target && target.style && target.style.position && !live) {
+  } else if (target && target.style && target.style.position) {
+    /* including talk-live: leftover zoom from a later beat must not stick in the phone frame */
     target.style.cssText = '';
   }
 }

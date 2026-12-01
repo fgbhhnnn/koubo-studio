@@ -33,6 +33,56 @@ function run(command, args, { timeout = 180_000, env = process.env } = {}) {
   });
 }
 
+export async function probeVideoDisplaySize(file, env = process.env) {
+  if (!file || !existsSync(file)) return null;
+  const result = await run('ffprobe', [
+    '-v', 'error',
+    '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,duration,side_data_list:stream_tags=rotate',
+    '-of', 'json',
+    file,
+  ], { env, timeout: 30_000 });
+  if (!result.ok || !result.stdout) return null;
+  try {
+    const stream = (JSON.parse(result.stdout).streams || [{}])[0];
+    return displaySizeFromProbeStream(stream);
+  } catch {
+    return null;
+  }
+}
+
+/** Coded width/height, swapped when rotate or display-matrix is 90/270. */
+export function displaySizeFromProbeStream(stream) {
+  let width = Number.parseInt(stream?.width, 10) || 0;
+  let height = Number.parseInt(stream?.height, 10) || 0;
+  if (width <= 0 || height <= 0) return null;
+  let angle = 0;
+  const rotate = stream.tags?.rotate;
+  if (rotate != null && String(rotate) !== '') {
+    const n = Number(rotate);
+    if (Number.isFinite(n)) angle = Math.abs(Math.round(n)) % 360;
+  }
+  if (!angle) {
+    for (const item of stream.side_data_list || []) {
+      if (item?.rotation == null) continue;
+      const n = Number(item.rotation);
+      if (!Number.isFinite(n)) continue;
+      angle = Math.abs(Math.round(n)) % 360;
+      break;
+    }
+  }
+  if (angle === 90 || angle === 270) [width, height] = [height, width];
+  return { width, height };
+}
+
+/** Fill face-track width/height from the talking-head file when ingest omitted them. */
+export async function ensureFaceTrackSize(track, videoPath, env = process.env) {
+  if (track && Number(track.width) > 0 && Number(track.height) > 0) return track;
+  const size = await probeVideoDisplaySize(videoPath, env);
+  if (!size) return track;
+  return { ...(track || { mode: 'size-from-video' }), width: size.width, height: size.height };
+}
+
 export async function prepareTalkFace({ cleanVideo, outDir, env, sampleFps = 8 } = {}) {
   const resolved = resolveKouboPython({ env });
   const cmd = pipelineCommand(resolved, [
@@ -49,7 +99,12 @@ export async function prepareTalkFace({ cleanVideo, outDir, env, sampleFps = 8 }
     return { ok: false, reason: 'prepare-talk-failed', track: null };
   }
   const track = JSON.parse(await readFile(facePath, 'utf8'));
-  return { ok: true, reason: track.mode || 'ok', track, source: resolved.source };
+  const sized = await ensureFaceTrackSize(track, cleanVideo, env);
+  if (sized && (sized.width !== track.width || sized.height !== track.height)) {
+    await writeFile(facePath, `${JSON.stringify(sized, null, 2)}
+`, 'utf8');
+  }
+  return { ok: true, reason: (sized || track).mode || 'ok', track: sized || track, source: resolved.source };
 }
 
 export async function loadUnitCues(unitId) {

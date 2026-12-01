@@ -12,16 +12,46 @@ import sys
 from pathlib import Path
 
 
+def _display_size(stream: dict) -> tuple[int, int]:
+    """Coded size, swapped when rotate/display-matrix is 90 or 270."""
+    width = int(stream.get('width') or 0)
+    height = int(stream.get('height') or 0)
+    angle = 0
+    tags = stream.get('tags') or {}
+    rotate = tags.get('rotate')
+    if rotate is not None and str(rotate) != '':
+        try:
+            angle = abs(int(round(float(rotate)))) % 360
+        except (TypeError, ValueError):
+            angle = 0
+    if not angle:
+        for item in stream.get('side_data_list') or []:
+            rot = item.get('rotation') if isinstance(item, dict) else None
+            if rot is None:
+                continue
+            try:
+                angle = abs(int(round(float(rot)))) % 360
+                break
+            except (TypeError, ValueError):
+                continue
+    if angle in (90, 270):
+        width, height = height, width
+    return width, height
+
+
 def probe(video: Path) -> dict:
     raw = subprocess.check_output(
         ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
-         '-show_entries', 'stream=width,height,duration', '-of', 'json', str(video)],
+         '-show_entries', 'stream=width,height,duration,side_data_list:stream_tags=rotate:format=duration',
+         '-of', 'json', str(video)],
         text=True, encoding='utf-8',
     )
-    stream = (json.loads(raw).get('streams') or [{}])[0]
-    width = int(stream.get('width') or 0)
-    height = int(stream.get('height') or 0)
+    payload = json.loads(raw)
+    stream = (payload.get('streams') or [{}])[0]
+    width, height = _display_size(stream)
     duration = float(stream.get('duration') or 0)
+    if duration <= 0:
+        duration = float((payload.get('format') or {}).get('duration') or 0)
     if width <= 0 or height <= 0 or duration <= 0:
         raise ValueError('Cannot probe talking-head video')
     return {'width': width, 'height': height, 'duration': duration}
