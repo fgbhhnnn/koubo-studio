@@ -22,6 +22,7 @@ test('ingest auto-assigns classic-performance when no template is chosen', async
     const outDir = join(dir, 'project');
     const progress = [];
     const result = await ingestTalkingHead({
+      home: join(dir, 'home'),
       video,
       outDir,
       title: '测试口播',
@@ -52,6 +53,7 @@ test('a user-picked template is stored as a user choice', async () => {
     await writeFile(video, 'fake-video');
     const outDir = join(dir, 'project');
     const result = await ingestTalkingHead({
+      home: join(dir, 'home'),
       video,
       outDir,
       transcript: fixture,
@@ -74,6 +76,7 @@ test('unknown template id fails before cutting', async () => {
     await writeFile(video, 'fake-video');
     let cutCalled = false;
     await assert.rejects(() => ingestTalkingHead({
+      home: join(dir, 'home'),
       video,
       outDir: join(dir, 'project'),
       transcript: fixture,
@@ -91,6 +94,7 @@ test('reapplyTemplate records a new user-chosen pack without requiring a key', a
     await writeFile(video, 'fake-video');
     const outDir = join(dir, 'project');
     await ingestTalkingHead({
+      home: join(dir, 'home'),
       video,
       outDir,
       title: '换模板',
@@ -119,5 +123,99 @@ test('ingest without a transcript or key fails with NO_API_KEY', async () => {
       env: {},
       home: dir,
     }), (err) => err.code === 'NO_API_KEY');
+  });
+});
+
+
+test('ingest reports a no-key LLM notice and records llm status in plan and workflow', async () => {
+  await withTemp(async (dir) => {
+    const video = join(dir, 'talk.mp4');
+    await writeFile(video, 'fake-video');
+    const outDir = join(dir, 'project');
+    const progress = [];
+    await ingestTalkingHead({
+      home: join(dir, 'home'),
+      video,
+      outDir,
+      title: '测试口播',
+      transcript: fixture,
+      env: {},
+      cut: async ({ output }) => { await mkdir(dirname(output), { recursive: true }); await writeFile(output, 'clean'); },
+      probe: async () => 12,
+      detectSilencesFn: async () => [],
+      refine: async (plan) => ({ ...plan, llm: { used: false, reason: 'no-key' } }),
+      onProgress: (e) => progress.push(e),
+    });
+    const messages = progress.map((p) => p.message).join('\n');
+    assert.match(messages, /未检测到可用的大模型配置/);
+    const plan = JSON.parse(await readFile(join(outDir, 'koubo', 'plan.json'), 'utf8'));
+    assert.equal(plan.llm.used, false);
+    assert.equal(plan.llm.reason, 'no-key');
+    const workflow = JSON.parse(await readFile(join(outDir, 'koubo', 'workflow.json'), 'utf8'));
+    assert.equal(workflow.llm.used, false);
+    assert.equal(workflow.llm.reason, 'no-key');
+    assert.doesNotMatch(JSON.stringify({ plan: plan.llm, workflow: workflow.llm, messages }), /sk_|api[_-]?key/i);
+  });
+});
+
+test('ingest reports LLM extra cuts and a sanitized error fallback', async () => {
+  await withTemp(async (dir) => {
+    const video = join(dir, 'talk.mp4');
+    await writeFile(video, 'fake-video');
+    const outDir = join(dir, 'project');
+    const progress = [];
+    await ingestTalkingHead({
+      home: join(dir, 'home'),
+      video,
+      outDir,
+      transcript: fixture,
+      env: { KOUBO_LLM_API_KEY: 'sk_test_not_leaked', KOUBO_LLM_BASE_URL: 'https://example.test/v1' },
+      cut: async ({ output }) => { await mkdir(dirname(output), { recursive: true }); await writeFile(output, 'clean'); },
+      probe: async () => 12,
+      detectSilencesFn: async () => [],
+      refine: async (plan) => ({
+        ...plan,
+        cleanDuration: Math.max(0, (plan.cleanDuration || 4) - 1.5),
+        deleteEvents: [...(plan.deleteEvents || []), { start: 1, end: 1.5, reason: 'retake', text: '不对' }],
+        llm: { used: true, reason: 'ok', extraCount: 1, extraSeconds: 1.5, model: 'gpt-4.1' },
+      }),
+      onProgress: (e) => progress.push(e),
+    });
+    const messages = progress.map((p) => p.message).join('\n');
+    assert.match(messages, /大模型逐词复核完成/);
+    assert.match(messages, /新增裁掉/);
+    assert.doesNotMatch(messages, /sk_test_not_leaked/);
+    const plan = JSON.parse(await readFile(join(outDir, 'koubo', 'plan.json'), 'utf8'));
+    assert.equal(plan.llm.used, true);
+    const workflow = JSON.parse(await readFile(join(outDir, 'koubo', 'workflow.json'), 'utf8'));
+    assert.equal(workflow.llm.used, true);
+  });
+});
+
+test('ingest reports a sanitized LLM error and falls back to the rule plan', async () => {
+  await withTemp(async (dir) => {
+    const video = join(dir, 'talk.mp4');
+    await writeFile(video, 'fake-video');
+    const outDir = join(dir, 'project');
+    const progress = [];
+    await ingestTalkingHead({
+      home: join(dir, 'home'),
+      video,
+      outDir,
+      transcript: fixture,
+      env: {},
+      cut: async ({ output }) => { await mkdir(dirname(output), { recursive: true }); await writeFile(output, 'clean'); },
+      probe: async () => 12,
+      detectSilencesFn: async () => [],
+      refine: async (plan) => ({
+        ...plan,
+        engine: 'rules',
+        llm: { used: false, reason: 'error', status: 'HTTP 401', message: 'unauthorized api_key=sk_live_SECRET' },
+      }),
+      onProgress: (e) => progress.push(e),
+    });
+    const messages = progress.map((p) => p.message).join('\n');
+    assert.match(messages, /大模型逐词复核失败/);
+    assert.doesNotMatch(messages, /sk_live_SECRET/);
   });
 });

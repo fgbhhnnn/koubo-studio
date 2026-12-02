@@ -623,6 +623,18 @@ function shouldIncludeClassic(templateId) {
   return templateId === 'classic-performance';
 }
 
+
+function publicWorkflowLlm(llm) {
+  if (!llm || typeof llm !== 'object') return { used: false };
+  return {
+    used: Boolean(llm.used),
+    reason: llm.reason || (llm.used ? 'ok' : 'no-key'),
+    extraCount: Number(llm.extraCount ?? llm.extraDeletes ?? 0),
+    extraSeconds: Number(llm.extraSeconds ?? 0),
+    ...(llm.model ? { model: String(llm.model) } : {}),
+  };
+}
+
 function workflowRecord(opts, plan, units = [], extra = {}) {
   const templateId = opts.templateId || plan?.template?.id || 'classic-performance';
   const templateSource = opts.templateSource || plan?.template?.source || 'auto';
@@ -634,6 +646,7 @@ function workflowRecord(opts, plan, units = [], extra = {}) {
     templateSource,
     sourceVideoName: opts.sourceVideoName || null,
     needsReview: Boolean(plan?.needsReview),
+    llm: publicWorkflowLlm(plan?.llm),
     unitCount: Array.isArray(units) ? units.length : 0,
     faceTracking: faceTrack ? faceTrack.mode : null,
     unitSfx: extra.sfxRel || null,

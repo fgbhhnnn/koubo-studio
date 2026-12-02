@@ -163,5 +163,15 @@ export function createOpenFilmAgent({ dataDir, readAccount, signIn, cancelSignIn
       if (!visibleModels().length) throw new Error(error || 'The OpenFilm agent has no visible models available.');
       return { home: join(dataDir, 'agents', 'openfilm', 'pi'), models: visibleModels(), model: firstModel(), env: { OPENFILM_ACCOUNT_KEY: account.key } };
     },
+    /** Sync snapshot for talking-head ingest. Null when the person is not signed in. Never logs the key. */
+    kouboLlmEnv() {
+      if (!account?.key || needsSignIn || !account.baseUrl) return null;
+      return {
+        apiKey: account.key,
+        baseUrl: String(account.baseUrl).replace(/\/+$/, ''),
+        model: firstModel() || '',
+        source: 'openfilm',
+      };
+    },
   };
 }

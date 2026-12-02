@@ -12,12 +12,22 @@ import { spawn } from 'node:child_process';
  */
 /** Seconds of pad on each side of a keep range so a slightly late/early
  *  word timestamp is not clipped and hard cuts are less likely to click. */
-export const DEFAULT_CUT_PAD = 0.03;
+export const DEFAULT_CUT_PAD = 0.012;
+export const DEFAULT_AUDIO_FADE = 0.01;
+
+function isSilenceGap(range, silences) {
+  if (!silences?.length || !range) return false;
+  return silences.some((s) => s
+    && range.start >= (s.start ?? s[0]) - 1e-3
+    && range.end <= (s.end ?? s[1]) + 1e-3);
+}
 
 /**
  * Expand keep ranges into the deleted gaps (never into a neighbour keep).
+ * Do not pad into a silence-only gap: that would put dead air back at every
+ * stutter cut (30ms on both sides = 60ms of the pause we just removed).
  */
-export function padKeepRanges(keeps, { pad = DEFAULT_CUT_PAD, duration = Infinity } = {}) {
+export function padKeepRanges(keeps, { pad = DEFAULT_CUT_PAD, duration = Infinity, silences = [] } = {}) {
   const list = (keeps || [])
     .filter((k) => k && Number.isFinite(k.start) && Number.isFinite(k.end) && k.end > k.start)
     .sort((a, b) => a.start - b.start)
@@ -26,8 +36,12 @@ export function padKeepRanges(keeps, { pad = DEFAULT_CUT_PAD, duration = Infinit
   return list.map((k, i) => {
     const prevEnd = i > 0 ? list[i - 1].end : 0;
     const nextStart = i + 1 < list.length ? list[i + 1].start : cap;
-    const start = Math.max(prevEnd, 0, k.start - pad);
-    const end = Math.min(nextStart, cap, k.end + pad);
+    const leadIsSilence = isSilenceGap({ start: Math.max(prevEnd, k.start - pad), end: k.start }, silences)
+      || (k.start - prevEnd > 1e-4 && isSilenceGap({ start: prevEnd, end: k.start }, silences));
+    const tailIsSilence = isSilenceGap({ start: k.end, end: Math.min(nextStart, k.end + pad) }, silences)
+      || (nextStart - k.end > 1e-4 && isSilenceGap({ start: k.end, end: nextStart }, silences));
+    const start = Math.max(prevEnd, 0, leadIsSilence ? k.start : k.start - pad);
+    const end = Math.min(nextStart, cap, tailIsSilence ? k.end : k.end + pad);
     return { ...k, start, end: end > start ? end : k.end };
   });
 }
@@ -35,6 +49,7 @@ export function padKeepRanges(keeps, { pad = DEFAULT_CUT_PAD, duration = Infinit
 export function buildFilterComplex(keeps, opts = {}) {
   const hasVideo = opts.hasVideo !== false;
   const hasAudio = opts.hasAudio !== false;
+  const fade = Number.isFinite(opts.fade) ? Math.max(0, opts.fade) : 0;
   if (!keeps.length) throw new Error('裁切方案没有保留区间。');
   const parts = [];
   const concatPads = [];
@@ -42,7 +57,15 @@ export function buildFilterComplex(keeps, opts = {}) {
     const start = k.start.toFixed(6);
     const end = k.end.toFixed(6);
     if (hasVideo) parts.push(`[0:v]trim=start=${start}:end=${end},setpts=PTS-STARTPTS[v${i}]`);
-    if (hasAudio) parts.push(`[0:a]atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS[a${i}]`);
+    if (hasAudio) {
+      const dur = k.end - k.start;
+      const fadeIn = fade > 0 ? Math.min(fade, Math.max(0, dur / 4)) : 0;
+      const fadeOut = fadeIn;
+      let a = `[0:a]atrim=start=${start}:end=${end},asetpts=PTS-STARTPTS`;
+      if (fadeIn > 0.002) a += `,afade=t=in:st=0:d=${fadeIn.toFixed(4)}`;
+      if (fadeOut > 0.002) a += `,afade=t=out:st=${Math.max(0, dur - fadeOut).toFixed(4)}:d=${fadeOut.toFixed(4)}`;
+      parts.push(`${a}[a${i}]`);
+    }
     if (hasVideo && hasAudio) concatPads.push(`[v${i}][a${i}]`);
     else if (hasVideo) concatPads.push(`[v${i}]`);
     else concatPads.push(`[a${i}]`);
@@ -118,13 +141,61 @@ async function probeStreams(input) {
  *
  * @param {{ input: string, output: string, keeps: {start:number,end:number}[], ffmpeg?: string }} opts
  */
+
+/**
+ * Detect quiet stretches in a media file (ffmpeg silencedetect).
+ * Used to tighten Scribe word spans that swallowed a breath.
+ *
+ * @param {string} input
+ * @param {{ noiseDb?: number, minDuration?: number, ffmpeg?: string }} [opts]
+ * @returns {Promise<{start:number,end:number,duration:number}[]>}
+ */
+export async function detectAudioSilences(input, opts = {}) {
+  const noiseDb = Number.isFinite(opts.noiseDb) ? opts.noiseDb : -25;
+  const minDuration = Number.isFinite(opts.minDuration) ? opts.minDuration : 0.28;
+  const { stderr } = await run(opts.ffmpeg || 'ffmpeg', [
+    '-hide_banner', '-nostats',
+    '-i', input,
+    '-af', `silencedetect=noise=${noiseDb}dB:d=${minDuration}`,
+    '-f', 'null', '-',
+  ]);
+  return parseSilencedetect(stderr);
+}
+
+export function parseSilencedetect(text) {
+  const starts = [];
+  const rows = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const s = /silence_start:\s*([0-9.]+)/.exec(line);
+    if (s) starts.push(Number(s[1]));
+    const e = /silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)/.exec(line);
+    if (e) {
+      const end = Number(e[1]);
+      const duration = Number(e[2]);
+      const start = starts.length ? starts.shift() : end - duration;
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        rows.push({ start, end, duration });
+      }
+    }
+  }
+  return rows;
+}
+
 export async function cutMedia(opts) {
   const { input, output, keeps } = opts;
   if (!keeps?.length) throw new Error('裁切方案没有保留区间。');
   const streams = await probeStreams(input);
   if (!streams.hasVideo && !streams.hasAudio) throw new Error('输入没有视频或音频流。');
-  const padded = padKeepRanges(keeps, { pad: opts.pad ?? DEFAULT_CUT_PAD });
-  const filter = buildFilterComplex(padded, streams);
+  const silences = (opts.silences || opts.deletes || []).filter((d) => {
+    const reason = String(d?.reason || d?.kind || '');
+    return reason.includes('long-silence') || d?.kind === 'silence';
+  });
+  const padded = padKeepRanges(keeps, {
+    pad: opts.pad ?? DEFAULT_CUT_PAD,
+    duration: opts.duration,
+    silences,
+  });
+  const filter = buildFilterComplex(padded, { ...streams, fade: opts.fade ?? DEFAULT_AUDIO_FADE });
   const args = ['-y', '-i', input, '-filter_complex', filter];
   if (streams.hasVideo) args.push('-map', '[v]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p');
   if (streams.hasAudio) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k');

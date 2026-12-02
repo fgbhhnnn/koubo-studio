@@ -14,6 +14,8 @@ import {
   recomputePlanFromDeletes,
   retakeSimilar,
   DEFAULT_PLAN_OPTIONS,
+  shrinkWordsBySilences,
+  clampStretchedCjkWords,
 } from '../src/plan.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -209,7 +211,7 @@ test('recomputePlanFromDeletes re-trims silence left by a new mid-span delete', 
   const events = next.deleteEvents || next.deletes;
   const silence = events.find((d) => String(d.reason) === 'long-silence' && d.start >= 0.4 && d.end <= 1.21);
   assert.ok(silence, 'the hole left by the extra delete must be silence-trimmed');
-  assert.ok(Math.abs(silence.start - (0.4 + DEFAULT_PLAN_OPTIONS.keepSilence)) < 0.05);
+  assert.ok(Math.abs(silence.start - (0.4 + DEFAULT_PLAN_OPTIONS.midKeepSilence)) < 0.05);
 });
 
 test('retakeSimilar accepts a shared-prefix rephrase', () => {
@@ -244,4 +246,71 @@ test('a one-character false start before the same word (解，解决) is cut', (
   const plan = planCuts({ words, audio_duration_secs: 1.5 }, { duration: 1.5 });
   assert.equal(plan.cleanTranscript.includes('解，解决'), false);
   assert.match(plan.cleanTranscript, /解决他/);
+});
+
+
+test('mid-sentence hesitation gaps are trimmed tighter than sentence-end pauses', () => {
+  const plan = planCuts({
+    audio_duration_secs: 6,
+    words: [
+      { text: '这', start: 0.2, end: 0.4, type: 'word' },
+      { text: '个', start: 0.4, end: 0.55, type: 'word' },
+      { text: '办', start: 1.05, end: 1.20, type: 'word' },
+      { text: '法。', start: 1.20, end: 1.50, type: 'word' },
+      { text: '下', start: 1.95, end: 2.10, type: 'word' },
+      { text: '一', start: 2.10, end: 2.25, type: 'word' },
+      { text: '句。', start: 2.25, end: 2.50, type: 'word' },
+    ],
+  }, { duration: 6 });
+  const mid = plan.deletes.find((d) => String(d.reason).includes('long-silence') && d.start >= 0.55 && d.end <= 1.06);
+  assert.ok(mid, '0.50s mid-sentence gap must be trimmed');
+  assert.ok(Math.abs(mid.start - (0.55 + DEFAULT_PLAN_OPTIONS.midKeepSilence)) < 0.05);
+  const afterPeriod = plan.deletes.filter((d) => String(d.reason).includes('long-silence') && d.start >= 1.5 && d.end <= 2.11);
+  assert.equal(afterPeriod.length, 0, '0.45s after 。 stays as a natural sentence pause');
+});
+
+test('a 0.35s mid-sentence pause stays (natural rhythm, not a stutter)', () => {
+  const plan = planCuts({
+    audio_duration_secs: 3,
+    words: [
+      { text: '先', start: 0.2, end: 0.4, type: 'word' },
+      { text: '把', start: 0.75, end: 0.95, type: 'word' },
+    ],
+  }, { duration: 3 });
+  assert.equal(plan.deletes.filter((d) => d.start >= 0.2 && d.end <= 0.95).length, 0);
+});
+
+test('Scribe-stretched CJK tokens are clamped so a swallowed breath becomes a gap', () => {
+  const words = [
+    { text: '就', start: 1.0, end: 1.16, type: 'word' },
+    { text: '么', start: 1.16, end: 1.82, type: 'word' },
+    { text: '办', start: 1.82, end: 1.98, type: 'word' },
+  ];
+  const clamped = clampStretchedCjkWords(words);
+  const mo = clamped[1];
+  assert.ok(mo.end - mo.start <= DEFAULT_PLAN_OPTIONS.clampedCharWordDuration + 1e-9);
+  assert.ok(mo.start > 1.16, 'leading breath is trimmed off the token');
+  const plan = planCuts({ audio_duration_secs: 3, words }, { duration: 3 });
+  const silence = plan.deletes.find((d) => String(d.reason).includes('long-silence'));
+  assert.ok(silence, 'the breath pulled out of 么 must be trimmed');
+  assert.match(plan.cleanTranscript, /就么办/);
+});
+
+test('audio silences shrink a word span that swallowed a breath without clipping the syllable', () => {
+  const words = [
+    { text: '说', start: 10.0, end: 10.70, type: 'word' },
+    { text: '法', start: 10.70, end: 10.88, type: 'word' },
+  ];
+  const { words: tight, interior } = shrinkWordsBySilences(words, [{ start: 10.0, end: 10.48, duration: 0.48 }]);
+  assert.ok(tight[0].start >= 10.45, `start moved to after the breath, got ${tight[0].start}`);
+  assert.equal(tight[0].end, 10.70);
+  assert.equal(tight[0].text, '说');
+  assert.equal(interior.length, 0);
+  const plan = planCuts(
+    { audio_duration_secs: 12, words },
+    { duration: 12, silences: [{ start: 10.0, end: 10.48, duration: 0.48 }] },
+  );
+  const silence = plan.deletes.find((d) => String(d.reason).includes('long-silence') && d.end <= 10.49);
+  assert.ok(silence, 'the swallowed breath is cut');
+  assert.ok(plan.cleanTranscript.includes('说法'));
 });

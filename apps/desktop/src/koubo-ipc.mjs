@@ -13,6 +13,7 @@ import {
 } from 'koubo';
 import { videoDialogOptions } from './folder-dialog.mjs';
 import { kouboWorkflowWords } from './i18n/koubo-workflow.mjs';
+import { applyStudioLlmEnv, resolveStudioLlmEnv } from './koubo-llm-env.mjs';
 
 export const KOUBO_STEPS = ['transcribe', 'plan', 'cut', 'project', 'done'];
 
@@ -105,6 +106,7 @@ export function publicTemplates(list = listTemplates()) {
  *   openProject: (path: string) => Promise<{ id: string, path?: string, name?: string } | null>,
  *   home?: string,
  *   env?: NodeJS.ProcessEnv,
+ *   resolveLlmEnv?: () => ({ apiKey: string, baseUrl: string, model?: string, source?: string } | null),
  *   log?: (line: string) => void,
  *   ingest?: typeof ingestTalkingHead,
  *   reapply?: typeof reapplyTemplate,
@@ -169,13 +171,33 @@ export function registerKouboIpc(ipcMain, options) {
  * @param {unknown} raw
  * @param {Parameters<typeof registerKouboIpc>[1]} options
  */
+
+/**
+ * Studio-configured OpenAI-compatible credentials, when Koubo's own llm.env
+ * did not already provide a key. The resolver must not log the secret.
+ * @param {Parameters<typeof registerKouboIpc>[1]} options
+ */
+export async function resolveIngestLlmEnv(options) {
+  if (typeof options?.resolveLlmEnv === 'function') {
+    try {
+      return await options.resolveLlmEnv();
+    } catch {
+      return null;
+    }
+  }
+  return resolveStudioLlmEnv({ models: [], openfilm: null });
+}
+
 export async function runDesktopIngest(raw, options) {
   const words = wordsOf(options);
   const { request, apiKey, saveKey } = ingestRequestOf(raw, typeof options.language === 'function' ? options.language() : options.language);
   if (!existsSync(request.video)) throw new Error(words.videoMissing);
   if (apiKey && saveKey) writeElevenLabsKey(apiKey, { home: options.home });
-  const env = loadKouboEnv({ env: options.env || process.env, home: options.home });
+  let env = loadKouboEnv({ env: options.env || process.env, home: options.home });
   if (apiKey) env.ELEVENLABS_API_KEY = apiKey;
+  // Prefer ~/.config/koubo/llm.env / process.env; otherwise use the Models
+  // UI (BYOK OpenAI-compatible chat route, or OpenFilm Services).
+  env = applyStudioLlmEnv(env, await resolveIngestLlmEnv(options));
 
   const locations = await options.studioApi('/api/locations').catch(() => null);
   const library = locations?.projects?.path;

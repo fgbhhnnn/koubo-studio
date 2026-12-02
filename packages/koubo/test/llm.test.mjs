@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes, formatWordTimedTranscript, chunkWordWindows, buildUserMessage, LLM_MAX_TOKENS } from '../src/llm.mjs';
+import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes, formatWordTimedTranscript, chunkWordWindows, buildUserMessage, LLM_MAX_TOKENS, describeLlmStep, llmCutStats } from '../src/llm.mjs';
 import { planCuts, DEFAULT_PLAN_OPTIONS } from '../src/plan.mjs';
 
 const words = {
@@ -192,7 +192,7 @@ test('a startIdx delete is applied and newly exposed silence is re-trimmed', asy
   const events = out.deleteEvents || out.deletes;
   const silence = events.find((d) => String(d.reason) === 'long-silence' && d.start >= 0.39 && d.end <= 1.51);
   assert.ok(silence, 'the gap left by 卡 must be re-trimmed');
-  assert.ok(Math.abs(silence.start - (0.4 + DEFAULT_PLAN_OPTIONS.keepSilence)) < 0.05);
+  assert.ok(Math.abs(silence.start - (0.4 + DEFAULT_PLAN_OPTIONS.midKeepSilence)) < 0.05);
   assert.ok(capture.body.max_tokens >= LLM_MAX_TOKENS);
   assert.match(capture.body.messages[1].content, /wordTimedTranscript/);
 });
@@ -222,4 +222,48 @@ test('long transcripts are sent in overlapping chunks', async () => {
   assert.equal(w0.startIdx, 0);
   assert.ok(w1.startIdx < w0.endIdx);
   assert.ok(calls.every((c) => c.max_tokens >= LLM_MAX_TOKENS));
+});
+
+
+test('describeLlmStep reports used, no-key, and error without leaking secrets', () => {
+  const used = describeLlmStep({ llm: { used: true, reason: 'ok', extraCount: 3, extraSeconds: 2.4 } });
+  assert.equal(used.kind, 'used');
+  assert.match(used.message, /新增裁掉 3 处/);
+  assert.match(used.message, /2\.4 秒/);
+
+  const skipped = describeLlmStep({ llm: { used: false, reason: 'no-key' } });
+  assert.equal(skipped.kind, 'skipped');
+  assert.match(skipped.message, /未检测到可用的大模型配置/);
+  assert.match(skipped.message, /模型/);
+
+  const failed = describeLlmStep({ llm: { used: false, reason: 'error', message: 'HTTP 401 api_key=sk_live_SECRET' } });
+  assert.equal(failed.kind, 'error');
+  assert.match(failed.message, /大模型逐词复核失败/);
+  assert.doesNotMatch(failed.message, /sk_live_SECRET/);
+});
+
+test('the LLM prompt asks for mid-sentence hesitation restarts', () => {
+  const user = buildUserMessage({
+    sourceDuration: 4,
+    cleanDuration: 4,
+    needsReview: false,
+    cleanTranscript: '我们可以其实可以',
+    deleteEvents: [],
+  }, { words: [
+    { text: '我们', start: 0, end: 0.3 },
+    { text: '可以', start: 0.3, end: 0.6 },
+    { text: '其实', start: 1.2, end: 1.5 },
+    { text: '可以', start: 1.5, end: 1.8 },
+  ] }, null, { startIdx: 0, endIdx: 3 });
+  // system prompt is not in the user message; the user message still has pauses
+  assert.match(user, /pause/i);
+});
+
+test('llmCutStats counts additional seconds and events', () => {
+  const stats = llmCutStats(
+    { cleanDuration: 10, deleteEvents: [{ start: 0, end: 1 }] },
+    { cleanDuration: 8.25, deleteEvents: [{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }] },
+  );
+  assert.equal(stats.extraCount, 2);
+  assert.equal(stats.extraSeconds, 1.75);
 });

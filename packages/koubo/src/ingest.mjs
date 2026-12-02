@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process';
 import { assignTemplate } from '@koubo/templates';
 import { transcribeFile, loadTranscript } from './transcribe.mjs';
 import { planCuts, formatPlanSummary } from './plan.mjs';
-import { refinePlanWithLlm } from './llm.mjs';
-import { cutMedia } from './cut.mjs';
+import { refinePlanWithLlm, describeLlmStep, llmCutStats, publicLlmStatus } from './llm.mjs';
+import { cutMedia, detectAudioSilences } from './cut.mjs';
 import { buildProject } from './project.mjs';
 import { createCompatImageGenerator, hasImageKey } from './images.mjs';
 import { loadKouboEnv, readElevenLabsKey, sanitizePublicText } from './keys.mjs';
@@ -107,9 +107,21 @@ export async function ingestTalkingHead(opts) {
   }
   say('plan', '正在根据时间戳出剪辑方案…');
   const planFn = opts.plan || planCuts;
-  let plan = planFn(transcript, { duration });
+  let silences = Array.isArray(opts.silences) ? opts.silences : null;
+  if (!silences && opts.detectSilences !== false) {
+    const detect = opts.detectSilencesFn || detectAudioSilences;
+    try {
+      silences = await detect(video);
+    } catch {
+      silences = [];
+    }
+  }
+  let plan = planFn(transcript, { duration, silences: silences || [] });
+  const rulePlan = plan;
   const refine = opts.refine || refinePlanWithLlm;
   plan = await refine(plan, { env, transcript });
+  const stats = llmCutStats(rulePlan, plan);
+  plan.llm = { ...publicLlmStatus(plan.llm), ...stats };
   plan.template = {
     id: chosen.template.id,
     source: chosen.source,
@@ -118,12 +130,20 @@ export async function ingestTalkingHead(opts) {
   const planPath = join(outDir, 'koubo', 'plan.json');
   await writeFile(planPath, JSON.stringify(plan, null, 2) + '\n', 'utf8');
   say('plan', formatPlanSummary(plan));
+  const llmNotice = describeLlmStep(plan);
+  say('plan', llmNotice.message);
   if (plan.needsReview) say('plan', '注意：方案已标记为需要审看。明显的重复和口头禅已剪掉，请再确认。');
 
   const cleanPath = join(outDir, 'assets', 'talking-clean.mp4');
   say('cut', `正在按方案裁切干净口播轨（${plan.keeps.length} 段）…`);
   const cut = opts.cut || cutMedia;
-  await cut({ input: video, output: cleanPath, keeps: plan.keeps });
+  await cut({
+    input: video,
+    output: cleanPath,
+    keeps: plan.keeps,
+    deletes: plan.deleteEvents || plan.deletes,
+    duration,
+  });
 
   say('project', `正在套用模板「${templateLabel(chosen.template)}」…`);
   const build = opts.build || buildProject;
@@ -138,7 +158,6 @@ export async function ingestTalkingHead(opts) {
     templateSource: chosen.source,
     sourceVideoName: basename(video),
   });
-  if (plan.llm?.used) say('project', `大模型整理：${plan.llm.reason}${plan.llm.note ? ' — ' + plan.llm.note : ''}`);
   if (hasImageKey(env)) say('project', '插图槽已尝试调用生图接口；失败的槽位会保留占位图。');
   say('done', `工程已生成：${basename(result.film)}`);
 
