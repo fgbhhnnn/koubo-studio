@@ -31,6 +31,10 @@ export const DEFAULT_PLAN_OPTIONS = Object.freeze({
   lookAheadSentences: 3,
   repeatNgramMax: 6,
   repeatNgramGap: 0.8,
+  /** Max content chars in the abandoned first clause for a same-prefix rephrase. */
+  clauseRestartMaxChars: 8,
+  /** Split clauses on a brief pause, tighter than sentence grouping. */
+  clausePauseGap: 0.18,
   messyDeleteWordRatio: 0.35,
   messyFlagMinDeletes: 6,
 });
@@ -310,6 +314,205 @@ export function isSilenceDelete(d) {
 export function isSentenceEndToken(text) {
   return SENTENCE_END_RE.test(String(text || ''));
 }
+
+/** Comma / enumeration / semicolon tokens that should be deleted with a clause restart. */
+export function isClausePunctToken(text) {
+  return /^[，,、；;]+$/.test(String(text || '').trim());
+}
+
+const CONTRAST_LEFT_RE = /^(不是说|并不是|不是|并非|虽然|尽管|固然|不但|不仅|不只|一方面|第一|第二|第三|首先|其次|再次|另外|此外|要么)/;
+const CONTRAST_RIGHT_RE = /^(而是|但不是|但是|可是|然而|而且|并且|况且|甚至|特别是|尤其是|另一方面|第二|第三|其次|再次|最后|还是|或者|否则|不然|反之|相反|同时|但)/;
+
+function isContrastOrListPair(sa, sb) {
+  return CONTRAST_LEFT_RE.test(sa) || CONTRAST_RIGHT_RE.test(sb);
+}
+
+function leadingPrefixLen(a, b) {
+  const n = Math.min(a.length, b.length);
+  let k = 0;
+  while (k < n && a[k] === b[k]) k += 1;
+  return k;
+}
+
+function contentWords(group) {
+  return (group || []).filter((w) => normalizeToken(w.text));
+}
+
+function takeLastContentChars(group, n) {
+  const content = contentWords(group);
+  const out = [];
+  let acc = 0;
+  for (let i = content.length - 1; i >= 0 && acc < n; i--) {
+    const c = charCount(content[i].text);
+    if (out.length && acc + c > n) break;
+    out.unshift(content[i]);
+    acc += c;
+  }
+  return out;
+}
+
+function takeFirstContentChars(group, n) {
+  const content = contentWords(group);
+  const out = [];
+  let acc = 0;
+  for (let i = 0; i < content.length && acc < n; i++) {
+    const c = charCount(content[i].text);
+    if (out.length && acc + c > n) break;
+    out.push(content[i]);
+    acc += c;
+  }
+  return out;
+}
+
+function endWithTrailingClausePunct(group, lastContent) {
+  if (!lastContent) return group?.length ? group[group.length - 1].end : 0;
+  const idx = group.indexOf(lastContent);
+  let end = lastContent.end;
+  if (idx < 0) return end;
+  for (let i = idx + 1; i < group.length; i++) {
+    if (isClausePunctToken(group[i].text)) end = Math.max(end, group[i].end);
+    else break;
+  }
+  // Also swallow trailing punct glued onto the last content token (「了，」).
+  return end;
+}
+
+/**
+ * Best oral-slip / phonetic self-correction across a clause boundary:
+ * last 2–4 content chars of A ≈ first 2–4 of B, first char matches, B continues.
+ */
+const PARALLEL_TAIL_RE = /^(也|还|又|或|还是|或者|以及|并且|同时|都可|都行|都能|都可以)/;
+
+function bestOralSlip(groupA, groupB) {
+  const aAll = normalizeToken(sentenceText(groupA));
+  const bAll = normalizeToken(sentenceText(groupB));
+  let best = null;
+  for (const L of [4, 3, 2]) {
+    const tail = takeLastContentChars(groupA, L);
+    const head = takeFirstContentChars(groupB, L);
+    if (!tail.length || !head.length) continue;
+    const sa = normalizeToken(sentenceText(tail));
+    const sb = normalizeToken(sentenceText(head));
+    if (sa.length < 2 || sb.length < 2) continue;
+    if (sa === sb) continue;
+    if (Math.abs(sa.length - sb.length) > 1) continue;
+    const dist = levenshtein(sa, sb);
+    const sim = 1 - dist / Math.max(sa.length, sb.length);
+    if (sa[0] !== sb[0]) continue;
+    const ok = (sa.length >= 3 && dist <= 2 && sim >= 0.5)
+      || (sa.length === 2 && dist === 1);
+    if (!ok) continue;
+    if (bAll.length < sb.length + 2) continue;
+    const remainder = bAll.slice(sb.length);
+    if (PARALLEL_TAIL_RE.test(remainder)) continue;
+    // Isolated same-frame pairs like 「按月买，按年买都可以」 look like slips.
+    // Require leftover context before the mistaken word, or a clearly
+    // longer completion after the correction (and no listing tail).
+    const leftover = aAll.length - sa.length;
+    if (leftover < 1 && bAll.length < sb.length + 4) continue;
+    if (!best || sim > best.sim || (sim === best.sim && sa.length > best.sa.length)) {
+      best = { tail, head, sa, sb, sim };
+    }
+  }
+  return best;
+}
+
+/**
+ * Hesitation mid-phrase (e.g. 按月 [0.4s] 定 [0.4s]，) can over-split a
+ * short abandoned clause. Glue punct-only groups to the previous one, and
+ * merge a short unpunctuated fragment into the preceding unfinished group.
+ */
+export function coalesceClauseGroups(groups) {
+  const out = [];
+  for (const g of groups || []) {
+    if (!g?.length) continue;
+    const last = out[out.length - 1];
+    const onlyPunct = contentWords(g).length === 0;
+    if (last && onlyPunct) {
+      last.push(...g);
+      continue;
+    }
+    if (last && !groupEndsClause(last) && charCount(sentenceText(last)) + charCount(sentenceText(g)) <= 8) {
+      last.push(...g);
+      continue;
+    }
+    out.push(g.slice());
+  }
+  return out;
+}
+
+function groupEndsClause(group) {
+  if (!group?.length) return false;
+  const last = group[group.length - 1];
+  if (isSentenceEndToken(last.text) || isClausePunctToken(last.text) || PUNCT_RE.test(last.text)) return true;
+  const content = contentWords(group);
+  return Boolean(content.length && (isSentenceEndToken(content.at(-1).text) || PUNCT_RE.test(content.at(-1).text)));
+}
+
+/**
+ * Adjacent comma / short-pause clause restarts the sentence grouper misses:
+ * same-prefix incomplete rephrase (按月定，按月去收订阅费) and oral slips
+ * that only restart the mistaken word (…就下降了，下架了一万四千部).
+ */
+export function collectClauseRestarts(sentences, existingDeletes = [], options = DEFAULT_PLAN_OPTIONS) {
+  const out = [];
+  const gapLim = options.falseStartGap ?? 4;
+  const maxChars = options.clauseRestartMaxChars ?? 8;
+  const clauses = coalesceClauseGroups(sentences);
+  for (let i = 0; i < clauses.length - 1; i++) {
+    const a = clauses[i];
+    const b = clauses[i + 1];
+    if (!a?.length || !b?.length) continue;
+    if (a.some((w) => normalizeToken(w.text) && coveredBy(existingDeletes, w))) continue;
+    if (b.some((w) => normalizeToken(w.text) && coveredBy(existingDeletes, w))) continue;
+    const last = a[a.length - 1];
+    if (isSentenceEndToken(last.text) || (contentWords(a).length && isSentenceEndToken(contentWords(a).at(-1).text))) {
+      continue;
+    }
+    const sa = normalizeToken(sentenceText(a));
+    const sb = normalizeToken(sentenceText(b));
+    if (!sa || !sb || isContrastOrListPair(sa, sb)) continue;
+    const gap = b[0].start - last.end;
+    if (gap > gapLim + 1e-9) continue;
+
+    const prefixLen = leadingPrefixLen(sa, sb);
+    const firstRem = sa.slice(prefixLen);
+    const secondRem = sb.slice(prefixLen);
+    if (
+      prefixLen >= 2
+      && sa.length >= 2
+      && sa.length <= maxChars
+      && sb.length - sa.length >= 2
+      && firstRem
+      && !secondRem.startsWith(firstRem)
+      && !secondRem.endsWith(firstRem)
+    ) {
+      const lastContent = contentWords(a).at(-1) || last;
+      out.push({
+        start: a[0].start,
+        end: endWithTrailingClausePunct(a, lastContent),
+        reason: 'false-start',
+        kind: 'false-start',
+        text: sentenceText(a),
+      });
+      continue;
+    }
+
+    const slip = bestOralSlip(a, b);
+    if (slip) {
+      const lastContent = slip.tail[slip.tail.length - 1];
+      out.push({
+        start: slip.tail[0].start,
+        end: endWithTrailingClausePunct(a, lastContent),
+        reason: 'oral-slip',
+        kind: 'false-start',
+        text: slip.sa,
+      });
+    }
+  }
+  return out;
+}
+
 
 /**
  * Shrink word start/end when an audio-detected silence overlaps a leading
@@ -618,8 +821,17 @@ export function planCuts(transcript, opts = {}) {
   const remaining = words.filter((w) => !coveredBy([...fillerDeletes, ...ngramDeletes], w));
   const sentences = groupSentences(remaining, options);
   const sentenceDeletes = collectSentenceRetakes(sentences, options);
+  const clauseGroups = groupSentences(remaining, {
+    ...options,
+    naturalPauseMax: Math.min(options.naturalPauseMax, options.clausePauseGap ?? 0.18),
+  });
+  const clauseDeletes = collectClauseRestarts(
+    clauseGroups,
+    [...fillerDeletes, ...ngramDeletes, ...sentenceDeletes],
+    options,
+  );
 
-  const structuralDeletes = mergeRanges([...ngramDeletes, ...sentenceDeletes]);
+  const structuralDeletes = mergeRanges([...ngramDeletes, ...sentenceDeletes, ...clauseDeletes]);
   const structuralWordCount = words.filter((w) => coveredBy(structuralDeletes, w)).length;
   const structuralRatio = words.length ? structuralWordCount / words.length : 0;
   const messy = structuralDeletes.length >= options.messyFlagMinDeletes && structuralRatio >= options.messyDeleteWordRatio;
