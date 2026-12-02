@@ -314,3 +314,81 @@ test('audio silences shrink a word span that swallowed a breath without clipping
   assert.ok(silence, 'the swallowed breath is cut');
   assert.ok(plan.cleanTranscript.includes('说法'));
 });
+
+test('oral slip 下降了，下架了 keeps the correction and drops the comma', () => {
+  const { words, t } = charWords('平台单月就下降了，下架了一万四千部低质的AI短剧。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.equal(plan.cleanTranscript.includes('下降了'), false);
+  assert.equal(plan.cleanTranscript.includes('下降了，'), false);
+  assert.match(plan.cleanTranscript, /平台单月就下架了一万四千部低质的AI短剧/);
+  assert.ok(
+    plan.deletes.some((d) => String(d.reason).includes('oral-slip') || String(d.text).includes('下降')),
+    `expected an oral-slip delete, got ${plan.deletes.map((d) => d.reason + ':' + d.text).join(' | ')}`,
+  );
+});
+
+test('same-prefix rephrase 按月定，按月去收订阅费 keeps the complete wording', () => {
+  const { words, t } = charWords('按月定，按月去收订阅费，这个就叫做VS Star。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.equal(plan.cleanTranscript.includes('按月定，'), false);
+  assert.match(plan.cleanTranscript, /按月去收订阅费，这个就叫做VS/);
+  assert.ok(plan.deletes.some((d) => String(d.reason).includes('false-start') || String(d.text).includes('按月定')));
+});
+
+test('same-prefix rephrase still matches when a hesitation splits 按月定', () => {
+  const words = [
+    { text: '按', start: 206.80, end: 206.84, type: 'word' },
+    { text: '月', start: 206.84, end: 206.86, type: 'word' },
+    { text: '定', start: 207.28, end: 207.48, type: 'word' },
+    { text: '，', start: 207.94, end: 207.96, type: 'word' },
+    { text: '按', start: 207.96, end: 208.16, type: 'word' },
+    { text: '月', start: 208.16, end: 208.36, type: 'word' },
+    { text: '去', start: 208.36, end: 208.54, type: 'word' },
+    { text: '收', start: 208.54, end: 208.72, type: 'word' },
+    { text: '订', start: 208.72, end: 208.86, type: 'word' },
+    { text: '阅', start: 208.86, end: 209.04, type: 'word' },
+    { text: '费', start: 209.04, end: 209.28, type: 'word' },
+    { text: '，', start: 209.28, end: 209.30, type: 'word' },
+    { text: '这', start: 209.42, end: 209.46, type: 'word' },
+    { text: '个', start: 209.46, end: 209.56, type: 'word' },
+  ];
+  const plan = planCuts({ words, audio_duration_secs: 210 }, { duration: 210 });
+  assert.equal(plan.cleanTranscript.includes('按月定，'), false);
+  assert.match(plan.cleanTranscript, /按月去收订阅费，这个/);
+});
+
+test('deliberate contrast 不是下降了，而是下架了 is kept', () => {
+  const { words, t } = charWords('不是下降了，而是下架了一万四千部。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /不是下降了，而是下架了一万四千部/);
+});
+
+test('deliberate progression 不仅便宜，而且质量好 is kept', () => {
+  const { words, t } = charWords('不仅便宜，而且质量好。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /不仅便宜，而且质量好/);
+});
+
+test('deliberate listing 第一看数据，第二看趋势 is kept', () => {
+  const { words, t } = charWords('第一看数据，第二看趋势。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /第一看数据，第二看趋势/);
+});
+
+test('parallel contrast 按月买，按年买 is kept', () => {
+  const { words, t } = charWords('按月买，按年买都可以。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /按月买，按年买都可以/);
+});
+
+test('parallel contrast with leftover context 我们按月买，按年买也可以 is kept', () => {
+  const { words, t } = charWords('我们按月买，按年买也可以。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /我们按月买，按年买也可以/);
+});
+
+test('rhetorical intensification 这个好，这个更好 is kept', () => {
+  const { words, t } = charWords('这个好，这个更好。');
+  const plan = planCuts({ words, audio_duration_secs: t + 0.4 }, { duration: t + 0.4 });
+  assert.match(plan.cleanTranscript, /这个好，这个更好/);
+});
