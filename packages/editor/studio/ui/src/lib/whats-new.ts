@@ -18,317 +18,437 @@ export interface ReleaseNote { kind: NoteKind; text: string }
 export interface ReleaseNotes { version: string; date: string; notes: Record<Language, ReleaseNote[]> }
 
 export const RELEASE: ReleaseNotes = {
-  "version": "0.4.1",
-  "date": "2026-11-19",
+  "version": "0.5.2",
+  "date": "2026-11-30",
   "notes": {
     "en": [
       {
         "kind": "new",
-        "text": "Mark a timeline range with I and O or the Time Range menu, then export just that range."
+        "text": "Cut has layouts for vertical films, as 剪映 has: the Layout button in Cut's top bar offers Vertical (viewer right) and Vertical (viewer left), with the viewer a full-height column, so a 9:16 film fills it."
       },
       {
         "kind": "new",
-        "text": "Stop a task and continue with the selected model. Switch agents to pass the request and saved progress to the next agent in the same conversation."
+        "text": "The Community's Articles are now Posts, in boards (Showcase, Tutorial, Questions, Discussion and more), listed hot, new or top, with the pinned and the most liked as highlights."
+      },
+      {
+        "kind": "new",
+        "text": "A post's comments are threads, answers to answers, with likes on comments; a comment takes emoji and formatting, and Share is one button everywhere in the Community."
+      },
+      {
+        "kind": "new",
+        "text": "Translate a post or a comment in another language with your own agent: Settings › Services › Translation picks the agent and model."
+      },
+      {
+        "kind": "new",
+        "text": "Inworld makes video: MiniMax's Hailuo 3 Turbo, clips with sound, 5 to 10 seconds long."
       },
       {
         "kind": "improved",
-        "text": "Drag a clip onto the center of another to preview a replacement, then confirm it. Drop by an edge to insert, and use the timeline boundary to collapse track controls."
+        "text": "iPhone HDR footage keeps its look when graded: it is turned into SDR as the preview shows it, no longer flat and grey, and HDR and SDR clips match in every export."
       },
       {
         "kind": "improved",
-        "text": "Linked clips follow the main track during a drag. Selecting a marker previews its frame, and playback starts from the marker."
+        "text": "Premiere Pro and DaVinci Resolve XML also bring the footage itself, on a switched-off track under each clip with a look, with the whole file to trim into and its sound linked."
       },
       {
         "kind": "improved",
-        "text": "Library menus open the first Community subcategory and mark media already on the timeline."
+        "text": "The sidebar shows every project as the app opens, not only the open ones first and the rest a few seconds later."
       },
       {
         "kind": "improved",
-        "text": "Turn off music or sound-effect generation in Services. OpenFilm keeps track of paid requests whose outcomes are uncertain so it can recover them."
+        "text": "A Community profile's followers list says how many followers have no Community page yet, so its count and its list agree."
       },
       {
         "kind": "improved",
-        "text": "Long films open and scrub more smoothly. Studio can use playback copies for hard-to-decode footage and restores the preview when moving between editors."
-      },
-      {
-        "kind": "improved",
-        "text": "Drag the playhead to preview available frames. Releasing it prioritizes the selected position, and cached frames can appear while a slower chapter opens."
+        "text": "On Windows, OpenFilm's folder goes in your Videos folder wherever you moved it, and a projects folder you choose in Settings › Storage gets the asset library beside it."
       },
       {
         "kind": "fixed",
-        "text": "Play can start from a cached frame after a jump. Studio prepares upcoming pages earlier and keeps the last picture visible while the preview catches up, without the loading message."
-      },
-      {
-        "kind": "improved",
-        "text": "Exports keep the timeline as it was when queued. Progress shows the current stage, including mixing, muxing and saving."
+        "text": "Agents and exports work on Intel Macs again."
       },
       {
         "kind": "fixed",
-        "text": "The chat stays steady as processing, commands and replies come in. The conversation title opens history and new-chat actions."
+        "text": "Exports on Windows no longer fail with \"EBUSY: resource busy or locked, rename … resume.json\"."
       },
       {
         "kind": "fixed",
-        "text": "OpenFilm retries interrupted model requests and shows connection details if a request fails. Studio can reconnect after a failed restart and copy diagnostics while disconnected."
+        "text": "Exports on Windows no longer repeat parts of the picture down the frame, as some H.264 and HEVC exports did."
       },
       {
         "kind": "fixed",
-        "text": "On Windows, closing the window while a task, export or generation is running minimizes it. Installer updates protect projects and media."
+        "text": "Cut's and the canvas's shortcuts no longer act while the Community, the library or the projects cover the editor."
       },
       {
         "kind": "fixed",
-        "text": "The project list can recover from a damaged index, and personal assets can move with the projects folder."
+        "text": "Renaming a project from the sidebar says why it could not, as the title bar does."
       },
       {
         "kind": "fixed",
-        "text": "Doubao has more voice previews. Seedream sends small reference images directly, and completed media failures stop polling."
+        "text": "The cover design says why when Remove background or another step fails, and its Design with AI works again."
+      },
+      {
+        "kind": "fixed",
+        "text": "Switch account for CodeBuddy works: CodeBuddy opens in a terminal to sign out and in with another account."
+      },
+      {
+        "kind": "fixed",
+        "text": "Updating Google Antigravity from Settings › Agents works on Windows."
+      },
+      {
+        "kind": "fixed",
+        "text": "A new conversation's Assets chip has the name and icon of the Assets button it opens."
+      },
+      {
+        "kind": "fixed",
+        "text": "Liking, saving and commenting on a Community post work, and Esc closes only the window over a Community page."
+      },
+      {
+        "kind": "fixed",
+        "text": "A web page or a film built to be slow to read can no longer stall Studio."
       }
     ],
     "zh-CN": [
       {
         "kind": "new",
-        "text": "用 I、O 或「时间区域」菜单选定片段，只导出标记的时间范围。"
+        "text": "剪辑新增竖屏布局，和剪映一样：剪辑顶栏的布局按钮里有「竖屏创作（右）」「竖屏创作（左）」，预览占满一侧整列，9:16 的片子正好铺满。"
       },
       {
         "kind": "new",
-        "text": "停止任务后可用当前选择的模型继续。切换智能体时，原请求和已记录的进度会交给新智能体，在同一轮接着做。"
+        "text": "社区的文章改成了帖子，分在各个版块里（作品分享、教程、问答、讨论等），可以按热门、最新、最高排序，置顶和最受欢迎的帖子放在精选里。"
+      },
+      {
+        "kind": "new",
+        "text": "帖子的评论可以层层回复，评论也能点赞；写评论可以加表情和格式；社区里的分享统一成一个按钮。"
+      },
+      {
+        "kind": "new",
+        "text": "别的语言写的帖子和评论，可以用你自己的智能体翻译：在「设置 › 服务 › 翻译」里选智能体和模型。"
+      },
+      {
+        "kind": "new",
+        "text": "Inworld 可以生成视频了：MiniMax 海螺 3 Turbo，带声音，5 到 10 秒。"
       },
       {
         "kind": "improved",
-        "text": "把片段拖到另一个片段中间可预览并确认替换，拖到边缘可插入。也可以从时间轴边界收起轨道控制。"
+        "text": "iPhone 拍的 HDR 素材调色后保持原样：先按预览里看到的样子转成 SDR 再调色，不再一调就发灰发平；HDR 和 SDR 片段在各种导出里也一致。"
       },
       {
         "kind": "improved",
-        "text": "拖动主轨时，关联片段实时跟随。选择标记可预览画面，播放时从标记位置开始。"
+        "text": "导出 Premiere Pro 和达芬奇 XML 时，带效果的片段下方会多一条关闭的原素材轨道：整段原文件可以随意修剪，声音也连在一起。"
       },
       {
         "kind": "improved",
-        "text": "打开社区分类会选中第一个子分类。时间轴上已使用的素材会标为「已添加」。"
+        "text": "侧边栏打开应用时就显示全部项目，不再先出打开的几个、其余的过几秒才出来。"
       },
       {
         "kind": "improved",
-        "text": "可以在服务设置里关闭音乐或音效生成。付费请求结果未明时，OpenFilm 会保留原请求以便恢复。"
+        "text": "社区主页的粉丝列表会说明有几位还没有社区主页，数字和列表对得上。"
       },
       {
         "kind": "improved",
-        "text": "长项目打开和拖动预览更流畅。难解码的素材可用播放副本，切换编辑器后会恢复预览。"
-      },
-      {
-        "kind": "improved",
-        "text": "拖动播放头时会预览可用画面，松手后优先绘制选中的位置。章节加载较慢时，可以先显示缓存画面。"
+        "text": "Windows 上，OpenFilm 的文件夹跟着「视频」文件夹走，你把它挪到哪都行；在「设置 › 存储」里换了项目文件夹，素材库也会放在它旁边。"
       },
       {
         "kind": "fixed",
-        "text": "跳转后可以从缓存画面开始播放。Studio 会提前准备接下来要播放的页面，等待新画面时保留上一帧，并移除了加载提示。"
-      },
-      {
-        "kind": "improved",
-        "text": "导出以加入队列时的时间轴为准，进度会显示混音、封装、保存等阶段。"
+        "text": "Intel 芯片的 Mac 上，智能体和导出恢复正常。"
       },
       {
         "kind": "fixed",
-        "text": "思考、运行命令和回复切换时，聊天位置更稳定。点击会话标题可打开历史或新建会话。"
+        "text": "Windows 上导出不再报「EBUSY: resource busy or locked, rename … resume.json」。"
       },
       {
         "kind": "fixed",
-        "text": "模型连接中断可自动重试，失败时可查看连接详情。Studio 重启失败后可重连，断线期间也能复制诊断信息。"
+        "text": "Windows 上导出的视频不再出现图形纵向重复、错位，部分 H.264 和 HEVC 导出曾有这个问题。"
       },
       {
         "kind": "fixed",
-        "text": "Windows 上关闭窗口时，运行中的任务、导出和生成会继续。安装更新时会保护项目和个人素材。"
+        "text": "社区、资源库或项目页盖住编辑器时，剪辑和画布的快捷键不再生效。"
       },
       {
         "kind": "fixed",
-        "text": "项目索引损坏时可以恢复列表，个人素材库也可以随项目文件夹移动。"
+        "text": "在侧边栏重命名项目失败时，会和标题栏一样说明原因。"
       },
       {
         "kind": "fixed",
-        "text": "豆包语音补充了试听。Seedream 可直接发送小参考图，媒体任务确认失败后会停止轮询。"
+        "text": "封面设计里「抠图」等操作失败时会说明原因；AI 设计封面也恢复正常。"
+      },
+      {
+        "kind": "fixed",
+        "text": "CodeBuddy 的切换账号可以用了：会在终端里打开 CodeBuddy，退出后换另一个账号登录。"
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows 上在「设置 › 智能体」里更新 Google Antigravity 恢复正常。"
+      },
+      {
+        "kind": "fixed",
+        "text": "新对话里的「素材」标签和它打开的素材按钮名字、图标一致了。"
+      },
+      {
+        "kind": "fixed",
+        "text": "社区帖子的点赞、收藏和评论恢复正常；在社区页面上的弹窗里按 Esc 只关掉这个弹窗。"
+      },
+      {
+        "kind": "fixed",
+        "text": "故意写得很难解析的网页或影片，不会再让 Studio 卡住。"
       }
     ],
     "ja": [
       {
         "kind": "new",
-        "text": "I と O キー、または「時間範囲」メニューでタイムラインの範囲を設定し、その範囲だけを書き出せます。"
+        "text": "編集に縦型動画のレイアウトが加わりました（CapCut と同じく）。編集のトップバーにあるレイアウトボタンから「縦型編集（右）」「縦型編集（左）」を選ぶと、プレビューが片側の縦一列になり、9:16 の動画がぴったり収まります。"
       },
       {
         "kind": "new",
-        "text": "停止したタスクを選択中のモデルで再開できます。エージェントを切り替えると、同じ会話で元の依頼と進捗が引き継がれます。"
+        "text": "コミュニティの記事は「投稿」になり、ボード（作品紹介、チュートリアル、質問、雑談など）に分かれました。人気順、新着順、トップ順で並べられ、固定された投稿と人気の投稿がハイライトに並びます。"
+      },
+      {
+        "kind": "new",
+        "text": "投稿のコメントはスレッドになり、返信に返信でき、コメントにいいねできます。コメントには絵文字と書式が使え、コミュニティの共有はどこでも同じボタンになりました。"
+      },
+      {
+        "kind": "new",
+        "text": "ほかの言語の投稿やコメントを、自分のエージェントで翻訳できます。「設定 › サービス › 翻訳」でエージェントとモデルを選びます。"
+      },
+      {
+        "kind": "new",
+        "text": "Inworld で動画を作れます。MiniMax の Hailuo 3 Turbo、音声付きで 5〜10 秒です。"
       },
       {
         "kind": "improved",
-        "text": "クリップの中央にドラッグして置換をプレビューし、確認できます。端にドロップすると挿入し、タイムラインの境界からトラック操作を折りたためます。"
+        "text": "iPhone の HDR 素材は色を調整しても見た目が保たれます。プレビューの見た目どおり SDR に変換してから調整するので、くすんで平板になりません。HDR と SDR のクリップはどの書き出しでもそろいます。"
       },
       {
         "kind": "improved",
-        "text": "メイントラックをドラッグすると連結されたクリップも追従します。マーカーを選ぶとそのフレームを確認でき、再生もそこから始まります。"
+        "text": "Premiere Pro と DaVinci Resolve の XML に、効果付きクリップの下に元素材そのもののトラック（オフ）が付くようになりました。ファイル全体をトリムでき、音声もリンクされています。"
       },
       {
         "kind": "improved",
-        "text": "コミュニティのカテゴリを開くと最初のサブカテゴリが選ばれ、タイムラインで使っている素材には追加済みの印が付きます。"
+        "text": "サイドバーはアプリを開いた時点ですべてのプロジェクトを表示します。開いているものが先に出て、残りが数秒遅れることはなくなりました。"
       },
       {
         "kind": "improved",
-        "text": "サービス設定で音楽や効果音の生成をオフにできます。結果が不明な有料リクエストは復旧できるように保持します。"
+        "text": "コミュニティのプロフィールのフォロワー一覧に、まだコミュニティのページがないフォロワーの数が表示され、数と一覧が合うようになりました。"
       },
       {
         "kind": "improved",
-        "text": "長い作品の表示やスクラブが滑らかになりました。デコードしにくい素材には再生用コピーを使え、エディター切り替え後もプレビューが復帰します。"
-      },
-      {
-        "kind": "improved",
-        "text": "再生ヘッドをドラッグすると、表示できるフレームをプレビューします。手を離した位置が優先され、章の読み込み中はキャッシュしたフレームを表示できます。"
+        "text": "Windows では OpenFilm のフォルダが、移動先にかかわらず「ビデオ」フォルダに置かれます。「設定 › ストレージ」でプロジェクトフォルダを選ぶと、素材ライブラリはその隣に置かれます。"
       },
       {
         "kind": "fixed",
-        "text": "タイムラインを移動した直後も、キャッシュしたフレームから再生を開始できます。次のページを早めに準備し、新しいフレームを描画する間は読み込みの表示を出さずに直前のフレームを保ちます。"
-      },
-      {
-        "kind": "improved",
-        "text": "書き出しにはキューに追加した時点のタイムラインが使われ、ミキシング、結合、保存などの進捗が表示されます。"
+        "text": "Intel Mac でエージェントと書き出しが再び動くようになりました。"
       },
       {
         "kind": "fixed",
-        "text": "処理、コマンド実行、返信の切り替え時にチャットが安定しました。会話のタイトルから履歴や新規チャットを開けます。"
+        "text": "Windows での書き出しが「EBUSY: resource busy or locked, rename … resume.json」で失敗しなくなりました。"
       },
       {
         "kind": "fixed",
-        "text": "モデル接続が切れたときに再試行し、失敗時は接続の詳細を表示します。Studio の再起動失敗後にも再接続でき、オフラインでも診断情報をコピーできます。"
+        "text": "Windows で書き出した動画で、図形が縦に繰り返されたりずれたりしなくなりました（一部の H.264 と HEVC の書き出しで起きていました）。"
       },
       {
         "kind": "fixed",
-        "text": "Windows ではタスクや書き出し、生成の実行中にウィンドウを閉じると最小化されます。更新時はプロジェクトや個人の素材が保護されます。"
+        "text": "コミュニティ、ライブラリ、プロジェクトの画面がエディタを覆っている間、編集とキャンバスのショートカットが効かなくなりました。"
       },
       {
         "kind": "fixed",
-        "text": "プロジェクト一覧はインデックスが壊れても復旧でき、個人の素材ライブラリをプロジェクトフォルダと一緒に移動できます。"
+        "text": "サイドバーでプロジェクトの名前を変えられなかったとき、タイトルバーと同じく理由が表示されます。"
       },
       {
         "kind": "fixed",
-        "text": "Doubao の音声サンプルが増えました。Seedream の小さい参照画像は直接送信され、失敗が確定したメディア生成は状態確認を終了します。"
+        "text": "カバーデザインで「背景除去」などが失敗したとき理由が表示され、AI でデザインも再び動くようになりました。"
+      },
+      {
+        "kind": "fixed",
+        "text": "CodeBuddy のアカウント切り替えが動くようになりました。ターミナルで CodeBuddy が開き、ログアウトして別のアカウントでログインできます。"
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows で「設定 › エージェント」から Google Antigravity を更新できるようになりました。"
+      },
+      {
+        "kind": "fixed",
+        "text": "新しい会話の「素材」チップが、開く素材ボタンと同じ名前とアイコンになりました。"
+      },
+      {
+        "kind": "fixed",
+        "text": "コミュニティの投稿へのいいね、保存、コメントが動くようになり、コミュニティのページ上のウィンドウで Esc を押すとそのウィンドウだけが閉じます。"
+      },
+      {
+        "kind": "fixed",
+        "text": "読み込みに時間がかかるよう作られた Web ページや動画で Studio が止まらなくなりました。"
       }
     ],
     "ko": [
       {
         "kind": "new",
-        "text": "I와 O 또는 시간 범위 메뉴로 타임라인 구간을 지정하고 그 구간만 내보낼 수 있습니다."
+        "text": "편집에 세로 영상용 레이아웃이 생겼습니다(CapCut처럼). 편집 상단 바의 레이아웃 버튼에서 \"세로 편집 (오른쪽)\" 또는 \"세로 편집 (왼쪽)\"을 고르면 뷰어가 한쪽 전체 높이를 차지해 9:16 영상이 꽉 찹니다."
       },
       {
         "kind": "new",
-        "text": "중지한 작업을 현재 선택한 모델로 이어갈 수 있습니다. 에이전트를 바꾸면 원래 요청과 저장한 진행 내역을 같은 대화에서 인계합니다."
+        "text": "커뮤니티의 글은 이제 게시물이며 게시판(작품 소개, 튜토리얼, 질문, 토론 등)에 나뉩니다. 인기순, 최신순, 최고순으로 볼 수 있고, 고정된 게시물과 인기 게시물이 하이라이트에 모입니다."
+      },
+      {
+        "kind": "new",
+        "text": "게시물 댓글은 스레드로 답글에 답글을 달 수 있고, 댓글에 좋아요를 누를 수 있습니다. 댓글에 이모지와 서식을 쓸 수 있으며, 커뮤니티의 공유는 어디서나 같은 버튼입니다."
+      },
+      {
+        "kind": "new",
+        "text": "다른 언어로 쓴 게시물과 댓글을 내 에이전트로 번역할 수 있습니다. 설정 › 서비스 › 번역에서 에이전트와 모델을 고릅니다."
+      },
+      {
+        "kind": "new",
+        "text": "Inworld로 영상을 만들 수 있습니다. MiniMax Hailuo 3 Turbo, 소리 포함 5~10초."
       },
       {
         "kind": "improved",
-        "text": "클립 중앙에 드래그하면 교체를 미리 보고 확인할 수 있습니다. 가장자리에 놓으면 삽입되며 타임라인 경계에서 트랙 컨트롤을 접을 수 있습니다."
+        "text": "iPhone HDR 영상은 색을 보정해도 모습이 유지됩니다. 미리보기에 보이는 대로 SDR로 바꾼 뒤 보정하므로 더 이상 회색으로 밋밋해지지 않고, HDR과 SDR 클립이 모든 내보내기에서 맞습니다."
       },
       {
         "kind": "improved",
-        "text": "메인 트랙을 드래그하면 연결된 클립이 따라 움직입니다. 마커를 선택하면 해당 프레임이 보이고 그 지점에서 재생됩니다."
+        "text": "Premiere Pro와 DaVinci Resolve XML에 효과가 있는 클립 아래로 원본 영상 트랙(꺼짐)이 함께 들어갑니다. 파일 전체를 트림할 수 있고 소리도 연결되어 있습니다."
       },
       {
         "kind": "improved",
-        "text": "커뮤니티 분류를 열면 첫 하위 분류가 선택되며 타임라인에 사용된 소재에 추가됨 표시가 붙습니다."
+        "text": "사이드바가 앱을 열 때 모든 프로젝트를 바로 보여 줍니다. 열린 프로젝트만 먼저 나오고 나머지가 몇 초 뒤에 나오던 문제가 없어졌습니다."
       },
       {
         "kind": "improved",
-        "text": "서비스 설정에서 음악이나 효과음 생성을 끌 수 있습니다. 결과가 불확실한 유료 요청은 복구할 수 있도록 보관합니다."
+        "text": "커뮤니티 프로필의 팔로워 목록에 아직 커뮤니티 페이지가 없는 팔로워 수가 표시되어, 숫자와 목록이 맞습니다."
       },
       {
         "kind": "improved",
-        "text": "긴 프로젝트를 더 부드럽게 열고 탐색할 수 있습니다. 디코딩하기 어려운 소재에는 재생용 복사본을 쓰고 편집기 전환 후 미리보기를 복구합니다."
-      },
-      {
-        "kind": "improved",
-        "text": "재생 헤드를 드래그하면 준비된 프레임이 표시됩니다. 놓은 위치를 우선 처리하며, 챕터를 불러오는 동안 캐시된 프레임을 먼저 보여줄 수 있습니다."
+        "text": "Windows에서 OpenFilm 폴더는 동영상 폴더를 어디로 옮겼든 그 안에 생깁니다. 설정 › 저장소에서 프로젝트 폴더를 고르면 에셋 라이브러리는 그 옆에 놓입니다."
       },
       {
         "kind": "fixed",
-        "text": "타임라인에서 위치를 옮긴 뒤 캐시된 프레임부터 재생할 수 있습니다. 다음 페이지를 더 일찍 준비하고, 새 프레임이 표시될 때까지 이전 화면을 유지합니다. 로딩 메시지는 표시하지 않습니다."
-      },
-      {
-        "kind": "improved",
-        "text": "내보내기는 대기열에 추가한 시점의 타임라인을 사용하며 믹싱, 파일 결합, 저장 등 현재 단계를 표시합니다."
+        "text": "Intel Mac에서 에이전트와 내보내기가 다시 됩니다."
       },
       {
         "kind": "fixed",
-        "text": "처리 중, 명령 실행, 답변 사이를 전환할 때 대화 위치가 안정적입니다. 대화 제목을 눌러 기록을 열거나 새 대화를 시작할 수 있습니다."
+        "text": "Windows에서 내보내기가 더 이상 \"EBUSY: resource busy or locked, rename … resume.json\"으로 실패하지 않습니다."
       },
       {
         "kind": "fixed",
-        "text": "모델 연결이 끊기면 재시도하고 실패 시 연결 상세 정보를 표시합니다. Studio 재시작 실패 후에도 다시 연결하고 오프라인에서 진단 정보를 복사할 수 있습니다."
+        "text": "Windows에서 내보낸 영상에 도형이 세로로 반복되거나 어긋나지 않습니다(일부 H.264, HEVC 내보내기에서 생기던 문제)."
       },
       {
         "kind": "fixed",
-        "text": "Windows에서 작업, 내보내기 또는 생성 중 창을 닫으면 최소화됩니다. 업데이트 시 프로젝트와 개인 소재를 보호합니다."
+        "text": "커뮤니티, 라이브러리, 프로젝트 화면이 에디터를 덮고 있을 때 편집과 캔버스 단축키가 동작하지 않습니다."
       },
       {
         "kind": "fixed",
-        "text": "인덱스가 손상돼도 프로젝트 목록을 복구할 수 있고 개인 소재 라이브러리를 프로젝트 폴더와 함께 옮길 수 있습니다."
+        "text": "사이드바에서 프로젝트 이름을 바꾸지 못하면 제목 표시줄처럼 그 이유를 알려 줍니다."
       },
       {
         "kind": "fixed",
-        "text": "Doubao 음성 미리듣기가 늘었습니다. Seedream의 작은 참조 이미지는 직접 전송하고 실패한 미디어 작업은 상태 조회를 마칩니다."
+        "text": "표지 디자인에서 \"배경 제거\" 등이 실패하면 이유를 알려 주고, AI로 디자인도 다시 됩니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "CodeBuddy 계정 전환이 됩니다. 터미널에서 CodeBuddy가 열려 로그아웃 후 다른 계정으로 로그인할 수 있습니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "Windows에서 설정 › 에이전트의 Google Antigravity 업데이트가 됩니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "새 대화의 에셋 칩이 열어 주는 에셋 버튼과 같은 이름과 아이콘이 되었습니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "커뮤니티 게시물의 좋아요, 저장, 댓글이 되고, 커뮤니티 페이지 위 창에서 Esc를 누르면 그 창만 닫힙니다."
+      },
+      {
+        "kind": "fixed",
+        "text": "읽기 느리게 만든 웹 페이지나 영상이 더 이상 Studio를 멈추게 하지 못합니다."
       }
     ],
     "es": [
       {
         "kind": "new",
-        "text": "Marca un intervalo de la línea de tiempo con I y O o desde el menú Intervalo de tiempo y exporta solo ese tramo."
+        "text": "Edición tiene diseños para vídeos verticales, como CapCut: el botón de diseño de su barra superior ofrece Vertical (visor a la derecha) y Vertical (visor a la izquierda), con el visor en una columna de toda la altura, donde un vídeo 9:16 cabe entero."
       },
       {
         "kind": "new",
-        "text": "Detén una tarea y continúala con el modelo seleccionado. Al cambiar de agente, el nuevo recibe la solicitud y el progreso en la misma conversación."
+        "text": "Los artículos de la Comunidad ahora son publicaciones, en foros (Escaparate, Tutorial, Preguntas, Debate y más), ordenadas por populares, nuevas o mejores, con las fijadas y las que más gustan como destacadas."
+      },
+      {
+        "kind": "new",
+        "text": "Los comentarios de una publicación son hilos, con respuestas a respuestas y me gusta en los comentarios; un comentario admite emoji y formato, y Compartir es un mismo botón en toda la Comunidad."
+      },
+      {
+        "kind": "new",
+        "text": "Traduce una publicación o un comentario en otro idioma con tu propio agente: Ajustes › Servicios › Traducción elige el agente y el modelo."
+      },
+      {
+        "kind": "new",
+        "text": "Inworld hace vídeo: Hailuo 3 Turbo de MiniMax, clips con sonido de 5 a 10 segundos."
       },
       {
         "kind": "improved",
-        "text": "Arrastra un clip al centro de otro para previsualizar y confirmar el reemplazo. Suéltalo en un borde para insertar y usa el límite de la línea de tiempo para plegar los controles de pista."
+        "text": "El material HDR del iPhone conserva su aspecto al etalonarlo: se pasa a SDR tal como lo muestra la vista previa, ya no queda plano y gris, y los clips HDR y SDR coinciden en todas las exportaciones."
       },
       {
         "kind": "improved",
-        "text": "Los clips vinculados siguen a la pista principal al arrastrarla. Al seleccionar un marcador se muestra su fotograma y la reproducción comienza ahí."
+        "text": "El XML de Premiere Pro y DaVinci Resolve trae también el material original, en una pista desactivada bajo cada clip con efectos, con el archivo entero para recortar y su sonido vinculado."
       },
       {
         "kind": "improved",
-        "text": "Las categorías de la Comunidad abren su primera subcategoría y la biblioteca marca los archivos ya usados en la línea de tiempo."
+        "text": "La barra lateral muestra todos los proyectos al abrir la app, no solo los abiertos primero y el resto unos segundos después."
       },
       {
         "kind": "improved",
-        "text": "Desactiva la generación de música o efectos sonoros desde Servicios. OpenFilm conserva las solicitudes de pago de resultado incierto para poder recuperarlas."
+        "text": "La lista de seguidores de un perfil de la Comunidad dice cuántos aún no tienen página en la Comunidad, así el número y la lista coinciden."
       },
       {
         "kind": "improved",
-        "text": "Los proyectos largos se abren y recorren con mayor fluidez. Studio puede usar copias de reproducción para archivos difíciles de decodificar y recupera la vista previa al cambiar de editor."
-      },
-      {
-        "kind": "improved",
-        "text": "Al arrastrar el cabezal se muestran los fotogramas disponibles. Al soltarlo, se prioriza la posición elegida y se pueden mostrar fotogramas en caché mientras se abre un capítulo lento."
+        "text": "En Windows, la carpeta de OpenFilm va en tu carpeta Vídeos, dondequiera que la hayas movido, y una carpeta de proyectos elegida en Ajustes › Almacenamiento lleva la biblioteca de recursos al lado."
       },
       {
         "kind": "fixed",
-        "text": "Tras un salto, la reproducción puede empezar desde un fotograma en caché. Studio prepara antes las siguientes páginas y conserva la última imagen mientras se carga la nueva, sin mostrar el mensaje de carga."
-      },
-      {
-        "kind": "improved",
-        "text": "La exportación usa la línea de tiempo tal como estaba al entrar en la cola. El progreso muestra las etapas de mezcla, multiplexado y guardado."
+        "text": "Los agentes y las exportaciones vuelven a funcionar en los Mac con Intel."
       },
       {
         "kind": "fixed",
-        "text": "El chat mantiene su posición al pasar del procesamiento a los comandos y las respuestas. El título de la conversación abre el historial y la opción de iniciar un chat."
+        "text": "Las exportaciones en Windows ya no fallan con \"EBUSY: resource busy or locked, rename … resume.json\"."
       },
       {
         "kind": "fixed",
-        "text": "OpenFilm reintenta las solicitudes interrumpidas y muestra los detalles de conexión si fallan. Studio puede reconectarse tras un reinicio fallido y copiar el diagnóstico sin conexión."
+        "text": "Las exportaciones en Windows ya no repiten partes de la imagen hacia abajo, como pasaba en algunas exportaciones H.264 y HEVC."
       },
       {
         "kind": "fixed",
-        "text": "En Windows, cerrar la ventana durante una tarea, exportación o generación minimiza la aplicación. Las actualizaciones protegen los proyectos y los archivos personales."
+        "text": "Los atajos de Edición y del lienzo ya no actúan mientras la Comunidad, la biblioteca o los proyectos cubren el editor."
       },
       {
         "kind": "fixed",
-        "text": "La lista de proyectos puede recuperarse si se daña el índice y la biblioteca personal puede moverse junto con la carpeta de proyectos."
+        "text": "Cambiar el nombre de un proyecto desde la barra lateral dice por qué no se pudo, como la barra de título."
       },
       {
         "kind": "fixed",
-        "text": "Doubao tiene más muestras de voz. Seedream envía directamente las imágenes de referencia pequeñas y se deja de consultar una generación con fallo definitivo."
+        "text": "El diseño de portada dice por qué falla Quitar fondo u otro paso, y Diseñar con IA vuelve a funcionar."
+      },
+      {
+        "kind": "fixed",
+        "text": "Cambiar de cuenta en CodeBuddy funciona: CodeBuddy se abre en una terminal para cerrar sesión y entrar con otra cuenta."
+      },
+      {
+        "kind": "fixed",
+        "text": "Actualizar Google Antigravity desde Ajustes › Agentes funciona en Windows."
+      },
+      {
+        "kind": "fixed",
+        "text": "El chip Recursos de una conversación nueva tiene el nombre y el icono del botón Recursos que abre."
+      },
+      {
+        "kind": "fixed",
+        "text": "Dar me gusta, guardar y comentar una publicación de la Comunidad funcionan, y Esc cierra solo la ventana sobre una página de la Comunidad."
+      },
+      {
+        "kind": "fixed",
+        "text": "Una página web o un vídeo hecho para leerse despacio ya no puede atascar Studio."
       }
     ]
   }

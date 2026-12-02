@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRoster, keyAddress, probeRequest, readChoices } from './agent-roster.mjs';
+import { OWN_AGENT_IDS, createRoster, keyAddress, probeRequest, readChoices } from './agent-roster.mjs';
 import { LANGUAGES as STUDIO_LANGUAGES } from '../../../packages/editor/studio/ui/src/i18n/index.ts';
 import { ownModelError } from '../../../packages/editor/studio/ui/src/lib/agent-row.ts';
 
@@ -37,7 +37,7 @@ test('startup publishes each result before a slow background discovery ends; onl
   try {
     await new Promise((done) => setImmediate(done));
     assert.deepEqual(requested.statusIds, ['codex']);
-    assert.equal(requested.ids.length, 11, 'disabled agents are still discovered automatically');
+    assert.equal(requested.ids.length, OWN_AGENT_IDS.length, 'disabled agents are still discovered automatically');
     assert.equal(requested.ids[0], 'codex', 'enabled agents are scheduled first');
     assert.equal(r.list().find((a) => a.id === 'codex').status, 'ready');
     assert.equal(r.list().find((a) => a.id === 'cursor').status, 'checking');
@@ -504,6 +504,31 @@ test('switching account signs the agent out with no window, closes its sessions,
   const after = r.list().find((a) => a.id === 'claude');
   assert.equal(after.status, 'ready');
   assert.equal(after.account.email, 'new@example.test');
+});
+
+test('an agent that switches in a session of its own (CodeBuddy) closes its sessions and opens that session in Terminal, signing nothing out', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'of-roster-'));
+  writeFileSync(join(dir, 'agents.json'), JSON.stringify({ disconnected: [], shown: { codebuddy: true } }));
+  const codebuddy = { id: 'codebuddy', cli: { path: '/bin/codebuddy' }, signedIn: true, account: null, switchIn: '/logout', install: null, setupRequired: null };
+  const steps = [];
+  let opens = { ok: true };
+  const r = roster(dir, undefined, {
+    localAgents: async () => [codebuddy],
+    closeSessions: (id) => steps.push(`close ${id}`),
+    signOut: async (id) => { steps.push(`sign out ${id}`); return { ok: true }; },
+    openSignIn: async (id) => { steps.push(`open ${id}`); return opens; },
+  });
+  await r.refresh();
+  const row = r.list().find((a) => a.id === 'codebuddy');
+  assert.equal(row.status, 'ready');
+  assert.equal(row.switchIn, '/logout');
+  assert.equal(row.signOut, undefined);
+  assert.deepEqual(await r.switchAccount('codebuddy'), { ok: true });
+  assert.deepEqual(steps, ['close codebuddy', 'open codebuddy'], 'no session goes on with the old account; nothing signed out from here');
+  assert.equal(r.list().find((a) => a.id === 'codebuddy').status, 'ready', 'still signed in until the person signs out there');
+  opens = { ok: false, error: 'Terminal did not open.' };
+  assert.deepEqual(await r.switchAccount('codebuddy'), { ok: false, error: 'Terminal did not open.' });
+  assert.equal(r.list().find((a) => a.id === 'codebuddy').error, 'Terminal did not open.');
 });
 
 test('a sign-out that fails leaves the agent signed in as it was, with what it said; one that cannot switch here is refused', async () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isBrowserSpawnFailure, explainBrowserSpawnFailure } from './host.mjs';
+import { isBrowserSpawnFailure, explainBrowserSpawnFailure } from './browser.mjs';
 
 test('spawn UNKNOWN and a missing executable are launch failures the pack should have caught', () => {
   assert.equal(isBrowserSpawnFailure(new Error('browserType.launch: spawn UNKNOWN')), true);

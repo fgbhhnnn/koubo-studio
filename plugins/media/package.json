@@ -1,0 +1,12 @@
+{
+  "name": "@openfilm/media",
+  "private": true,
+  "type": "module",
+  "peerDependencies": {
+    "@koubo/editor": "workspace:*"
+  },
+  "devDependencies": {
+    "@koubo/editor": "workspace:*",
+    "openfilm": "link:../../packages/editor"
+  }
+}

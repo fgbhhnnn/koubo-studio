@@ -1,28 +1,38 @@
 /**
- * Settings → Services: the services there are, as chips that open each one's card (ServicesBar; Local services, last,
- * opens its own: LocalModels), and what makes each kind of media: one of the models of a connected service (its mark
- * and the model's name), or none. A kind's menu lists every service that makes it with its models: the connected ones
- * to choose from, then the others, whose models are shown as what connecting would bring, each opening that service's
- * card. Connecting a service fills the kinds that have none, with its first model.
+ * Settings → Services: every service, then what each kind of media is made with. Services and models are Settings'
+ * alone (River 11-29: not the Community's); each service is still a plugin of its own underneath.
  *
- * Media, and web search (for an agent that has none of its own), in one list. Writing, translating subtitles and
- * looking at pictures are the agent's own work, with its own model.
+ * First the services as chips (ServicesBar): OpenFilm's account (credits), the connected ones, the recommended ones,
+ * this computer's models (LocalModels), and the rest behind "N more". A chip opens its card (a key pasted, changed or
+ * taken away; an account signed in to).
+ * Then the defaults, one line per kind (Default models): the model tag every place that makes media shows
+ * (components/models/ModelMenu), here setting what the kind is made with (Settings, or a place's "Set as default").
+ * A model that cannot run now opens the card of what it needs (a key, or the OpenFilm account), here or asked for from
+ * elsewhere (lib/service-connect).
+ *
+ * Media, and web search (for an agent that has none of its own), in one list. Writing and looking at pictures are
+ * the agent's own work, with its own model; translating too, by the agent, model and thinking chosen in its own row
+ * (TranslateRow), else the chat's.
  *
  * Under them, the person's custom services, which their agent calls itself (CustomServices).
  */
 import React from 'react';
-import { Check, ChevronDown, FolderSearch } from 'lucide-react';
+import { Check, ChevronDown, FolderSearch, Languages } from 'lucide-react';
+import { studioHost, type HostWritingModel } from '@/lib/host';
 import { useT } from '@/i18n';
-import { SERVICE_VERBS, offered, providerOrder, useProviders, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
+import { SERVICE_VERBS, groupLead, offered, useProviders, type OwnProvider, type ProviderVerb, type ProvidersHook } from '@/lib/providers';
+import { keyOf, madeWithOf } from '@/lib/models';
+import { useConnectAsk } from '@/lib/service-connect';
 import { Popover } from '@/components/Popover';
+import { ModelTag } from '@/components/models/ModelMenu';
 import { ProviderMark } from './ProviderMark';
-import { AddProviderDialog, KIND_ICON, ProviderDialog, ServicesBar } from './ProvidersSection';
+import { KIND_ICON, ProviderDialog, ServicesBar } from './ProvidersSection';
 import { SettingsGroup, SettingsItem, SettingsPage } from './ui';
 import { CustomServices } from './CustomServices';
 import { LocalModelsChip, LocalModelsDialog } from './LocalModels';
 import { useLocalModels } from '@/lib/local-models';
 
-/** One thing a kind of media can be made with: a provider and its model. */
+/** One thing a kind of media can be made with: a provider and its model (the library's search line). */
 interface Choice {
   value: string;
   provider: string;
@@ -34,36 +44,92 @@ export function ModelsSection() {
   const t = useT();
   const got = useProviders();
   /* Local services' name said in the person's language (the server's is English) */
-  const hook = { ...got, state: got.state && { ...got.state, providers: got.state.providers.map((p) => (p.id === 'local' ? { ...p, name: t('settings.local.name') } : p)) } };
+  const hook = { ...got, state: got.state && { ...got.state, providers: got.state.providers.map((p) => (p.id === 'local' ? { ...p, name: t('settings.models.localName') } : p)) } };
   const local = useLocalModels();
   /* a Local model that came, went, or was turned on or off changes what can make each kind */
   const usable = (local.models ?? []).filter((m) => m.on).map((m) => m.id).join();
   React.useEffect(() => { if (local.models) void got.reload(); }, [usable]); // eslint-disable-line react-hooks/exhaustive-deps
   const state = hook.state;
-  /* the card open over the page: a provider's id, 'local' (Local services), or 'add' */
+  /* the card open over the page: a provider's id, or 'local' (this computer's models) */
   const [card, setCard] = React.useState<string | null>(null);
-  /* asks the custom services to open their form (counted, so asking again opens it again) */
-  const [addCustom, setAddCustom] = React.useState(0);
-  /* Local services opens its own card (LocalModelsDialog), not a service's */
+  /* a model menu elsewhere asked for a service to be connected (a part of one, as Doubao Speech is Volcengine's: its card) */
+  useConnectAsk((id) => setCard(groupLead(id)));
   const shown = card === 'local' ? null : state?.providers.find((p) => p.id === card) ?? null;
-  const row = (verb: ProviderVerb) => <ModelRow key={verb} verb={verb} hook={hook} onConnect={setCard} />;
+  /* a service not connected chosen in a menu: its card, to connect it (a part of one: the whole's card) */
+  const connect = (provider: string) => setCard(groupLead(provider));
 
   return (
     <SettingsPage note={t('settings.models.desc')}>
       {state ? (
         <>
           <ServicesBar hook={hook} onOpen={setCard} local={<LocalModelsChip hook={local} onOpen={() => setCard('local')} />} />
-          <SettingsGroup>
-            {SERVICE_VERBS.filter((verb) => offered(state, verb)).map(row)}
+          <SettingsGroup title={t('settings.models.defaults')} footnote={t('settings.models.defaultsNote')}>
+            {SERVICE_VERBS.filter((verb) => offered(state, verb)).map((verb) => <DefaultRow key={verb} verb={verb} hook={hook} onConnect={connect} />)}
             <LibraryRow hook={hook} />
+            <TranslateRow hook={hook} />
           </SettingsGroup>
         </>
       ) : null}
-      <CustomServices hook={hook} adding={addCustom} />
+      <CustomServices hook={hook} adding={0} />
       {shown ? <ProviderDialog provider={shown} hook={hook} onClose={() => setCard(null)} /> : null}
       {card === 'local' ? <LocalModelsDialog hook={local} onClose={() => setCard(null)} /> : null}
-      {card === 'add' ? <AddProviderDialog onClose={() => setCard(null)} onCustom={() => { setCard(null); setAddCustom((n) => n + 1); }} /> : null}
     </SettingsPage>
+  );
+}
+
+/** One kind of media and what it is made with: the model tag, which sets the kind's default here. */
+function DefaultRow({ verb, hook, onConnect }: { verb: ProviderVerb; hook: ProvidersHook; onConnect: (provider: string) => void }) {
+  const t = useT();
+  const state = hook.state!;
+  const label = t(`settings.providers.verbs.${verb}`);
+  const Icon = KIND_ICON[verb];
+  const now = madeWithOf(state, verb);
+  /* music and sound effects can be made by nothing (paid generation off) */
+  const audio = verb === 'music' || verb === 'sfx';
+  return (
+    <SettingsItem
+      mark={Icon ? <Icon size={17} strokeWidth={1.75} /> : undefined}
+      title={label}
+      description={t(`settings.models.about.${verb}`)}
+      control={(
+        <ModelTag verb={verb} state={state} pick={null} label={label} disabled={hook.busy === verb}
+          onPick={(pick) => { if (pick) void hook.chooseModel(verb, keyOf(pick.via, pick.model), pick.via); }}
+          onConnect={onConnect}
+          none={audio ? { label: t('settings.models.none'), on: Boolean(now && 'off' in now), pick: () => void hook.choose(verb, '') } : undefined} />
+      )}
+    />
+  );
+}
+
+/**
+ * Translating: subtitles in the editor, posts and comments in the Community. By the agent, model and thinking chosen
+ * here (the agent's model picker, as the canvas's writing has it), on the person's own subscription; none chosen, the
+ * agent the chat is on. Only a change the person makes is kept (the picker says what it shows as it opens). In the
+ * browser there are no agents here, so no row: the translation service does it.
+ */
+function TranslateRow({ hook }: { hook: ProvidersHook }) {
+  const t = useT();
+  const Picker = studioHost?.canvasWriting?.Picker;
+  const saved = hook.state?.translateWith ?? null;
+  /* the picker says what it shows as it opens and as its agents load, more than once: only a change after the person
+     pressed or typed in it (its menu too, a portal of it) is their choice */
+  const touched = React.useRef(false);
+  const onSelection = React.useCallback((model: { agent: string; options: Record<string, string | number | boolean> } | null) => {
+    if (!touched.current || !model || JSON.stringify(model) === JSON.stringify(saved)) return;
+    void hook.setTranslateWith(model);
+  }, [hook, saved]);
+  if (!Picker) return null;
+  return (
+    <SettingsItem
+      mark={<Languages size={17} strokeWidth={1.75} />}
+      title={t('settings.models.translate.title')}
+      description={<>{t('settings.models.translate.about')}{saved ? <> <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => { touched.current = false; void hook.setTranslateWith(null); }} data-translate-follow="">{t('settings.models.translate.follow')}</button></> : <> {t('settings.models.translate.following')}</>}</>}
+      control={(
+        <div data-translate-with={saved?.agent ?? 'chat'} onPointerDownCapture={() => { touched.current = true; }} onKeyDownCapture={() => { touched.current = true; }}>
+          <Picker key={JSON.stringify(saved)} isolated initial={saved as HostWritingModel | null} onSelection={onSelection} />
+        </div>
+      )}
+    />
   );
 }
 
@@ -93,44 +159,6 @@ function LibraryRow({ hook }: { hook: ProvidersHook }) {
           empty={t('settings.models.none')}
           onPick={(choice) => void hook.setLibrarySearch(choice !== null)}
           onConnect={() => {}}
-        />
-      )}
-    />
-  );
-}
-
-/** One kind of media and what makes it: a model of a connected provider; the others are connected from its menu. */
-function ModelRow({ verb, hook, onConnect }: { verb: ProviderVerb; hook: ProvidersHook; onConnect: (provider: string) => void }) {
-  const t = useT();
-  const state = hook.state!;
-  const label = t(`settings.providers.verbs.${verb}`);
-  const chosen = state.use[verb] ?? '';
-  const order = providerOrder(state.providers.filter((p) => p.verbs.includes(verb) || p.id === chosen));
-  /* the model chosen, or the provider's first when it has none or no longer makes it (as a run does) */
-  const models = state.providers.find((p) => p.id === chosen)?.models[verb] ?? [];
-  const model = models.find((m) => m.id === state.model[verb]) ?? models[0];
-  const value = chosen ? `${chosen}:${model?.id ?? ''}` : '';
-  const choicesOf = (p: OwnProvider): Choice[] => (p.models[verb] ?? [])
-    .map((m) => ({ value: `${p.id}:${m.id}`, provider: p.id, name: m.name, model: m.id }));
-  const current = order.connected.flatMap(choicesOf).find((c) => c.value === value) ?? null;
-  const Icon = KIND_ICON[verb];
-
-  return (
-    <SettingsItem
-      mark={Icon ? <Icon size={17} strokeWidth={1.75} /> : undefined}
-      title={label}
-      description={t(`settings.models.about.${verb}`)}
-      control={(
-        <ModelPicker
-          label={label}
-          connected={order.connected}
-          waiting={[...order.recommended, ...order.more]}
-          choicesOf={choicesOf}
-          current={current}
-          busy={hook.busy === verb}
-          empty={verb === 'music' || verb === 'sfx' ? t('settings.models.none') : undefined}
-          onPick={(choice) => void hook.choose(verb, choice?.provider ?? '', choice ? { model: choice.model } : undefined)}
-          onConnect={onConnect}
         />
       )}
     />
@@ -175,14 +203,15 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
   const pick = (choice: Choice | null) => { setOpen(false); if (choice?.value !== current?.value) onPick(choice); };
   const connect = (id: string) => { setOpen(false); onConnect(id); };
 
-  const rowClass = 'flex w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left outline-none hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]';
+  /* a model's line, its name in line with its maker's (the icon's box and the gap before it) */
+  const indent = 'pl-[calc(var(--menu-row-px)+var(--menu-icon-box)+var(--menu-gap))]';
   const option = (choice: Choice | null, text: string) => {
     const selected = (choice?.value ?? '') === (current?.value ?? '');
     return (
       <button key={choice?.value ?? ''} type="button" role="option" aria-selected={selected} onClick={() => pick(choice)}
-        className={`${rowClass} h-9 pl-[38px] text-[14px] ${choice ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+        className={`of-menu-item ${indent} ${choice ? '' : 'text-[var(--menu-muted)]'}`}>
         <span className="min-w-0 flex-1 truncate">{text}</span>
-        {selected ? <Check size={16} className="shrink-0" /> : null}
+        {selected ? <Check aria-hidden /> : null}
       </button>
     );
   };
@@ -190,15 +219,15 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
   const heading = (p: OwnProvider, connectable: boolean) => {
     const inner = (
       <>
-        <span className="flex w-4 justify-center"><ProviderMark id={p.id} size={15} /></span>
+        <span className="of-menu-icon"><ProviderMark id={p.id} size={15} /></span>
         <span className="min-w-0 flex-1 truncate">{p.name}</span>
-        {connectable ? <span className="shrink-0 text-[12.5px] font-normal text-[var(--text-faint)] group-hover:text-[var(--text)]">{t('settings.providers.connect')}</span> : null}
+        {connectable ? <span className="of-menu-hint group-hover:text-[var(--menu-text)]">{t('settings.providers.connect')}</span> : null}
       </>
     );
     return connectable ? (
       <button type="button" data-connect onClick={() => connect(p.id)}
-        className={`${rowClass} group h-8 text-[13px] font-medium text-[var(--text-muted)]`}>{inner}</button>
-    ) : <div className="flex h-8 items-center gap-2.5 px-2.5 text-[13px] font-medium text-[var(--text-muted)]">{inner}</div>;
+        className="of-menu-item group text-[length:var(--menu-font-small)] text-[var(--menu-muted)]">{inner}</button>
+    ) : <div className="of-menu-header min-h-[var(--menu-row-h)] gap-[var(--menu-gap)]">{inner}</div>;
   };
 
   const trigger = (
@@ -215,8 +244,9 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
   return (
     <div className="shrink-0">
       <Popover open={open} onOpenChange={setOpen} placement="auto" align="end" layer={10060} trigger={trigger}>
+        {/* the popup menu (globals.css .of-menu) */}
         <div ref={list} role="listbox" aria-label={label} onKeyDown={onKeyDown}
-          className="max-h-[min(480px,var(--popover-max-h))] w-[340px] overflow-y-auto rounded-[12px] border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 shadow-[var(--shadow-lg)]">
+          className="of-menu max-h-[min(480px,var(--popover-max-h))] w-[340px] overflow-y-auto">
           {connected.map((p) => (
             <div key={p.id} role="group" aria-label={p.name} className="pb-1">
               {heading(p, false)}
@@ -225,14 +255,15 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
           ))}
           {connected.length ? option(null, t('settings.models.none')) : null}
           {waiting.length ? (
-            <div className={connected.length ? 'mt-1.5 border-t border-[var(--border)] pt-1.5' : ''}>
-              <div className="px-2.5 pb-1 pt-1.5 text-[12px] text-[var(--text-faint)]">{t('settings.models.notConnected')}</div>
+            <div>
+              {connected.length ? <div aria-hidden className="of-menu-sep" /> : null}
+              <div className="of-menu-header">{t('settings.models.notConnected')}</div>
               {waiting.map((p) => (
                 <div key={p.id} role="group" aria-label={`${p.name}: ${t('settings.providers.connect')}`} className="pb-1">
                   {heading(p, true)}
                   {choicesOf(p).map((c) => (
                     <button key={c.value} type="button" tabIndex={-1} onClick={() => connect(p.id)}
-                      className={`${rowClass} h-8 pl-[38px] text-[13.5px] text-[var(--text-faint)] hover:text-[var(--text-muted)]`}>
+                      className={`of-menu-item ${indent} text-[var(--menu-muted)]`}>
                       <span className="min-w-0 flex-1 truncate">{c.name}</span>
                     </button>
                   ))}
