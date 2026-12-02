@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes, formatWordTimedTranscript, chunkWordWindows, buildUserMessage, LLM_MAX_TOKENS, describeLlmStep, llmCutStats } from '../src/llm.mjs';
+import { refinePlanWithLlm, parseVerdict, normalizeExtraDeletes, formatWordTimedTranscript, chunkWordWindows, buildUserMessage, LLM_MAX_TOKENS, describeLlmStep, llmCutStats, LLM_SYSTEM_PROMPT, expandDeletesToPunctuation } from '../src/llm.mjs';
 import { planCuts, DEFAULT_PLAN_OPTIONS } from '../src/plan.mjs';
 
 const words = {
@@ -266,4 +266,78 @@ test('llmCutStats counts additional seconds and events', () => {
   );
   assert.equal(stats.extraCount, 2);
   assert.equal(stats.extraSeconds, 1.75);
+});
+
+test('the system prompt teaches oral-slip and same-prefix rephrase with exact word indices', () => {
+  assert.match(LLM_SYSTEM_PROMPT, /口误改口/);
+  assert.match(LLM_SYSTEM_PROMPT, /同前缀补全|换词重说/);
+  assert.match(LLM_SYSTEM_PROMPT, /\[5 1\.00-1\.20 下\]/);
+  assert.match(LLM_SYSTEM_PROMPT, /"startIdx":5,"endIdx":8/);
+  assert.match(LLM_SYSTEM_PROMPT, /"startIdx":0,"endIdx":3/);
+  assert.match(LLM_SYSTEM_PROMPT, /按月定，/);
+  assert.match(LLM_SYSTEM_PROMPT, /不是下降了，而是下架了/);
+  assert.match(LLM_SYSTEM_PROMPT, /不仅便宜，而且质量好/);
+  assert.match(LLM_SYSTEM_PROMPT, /第一看数据，第二看趋势/);
+});
+
+test('normalizeExtraDeletes extends endIdx to include a trailing comma token', () => {
+  const source = [
+    { text: '就', start: 0.8, end: 1.0 },
+    { text: '下', start: 1.0, end: 1.2 },
+    { text: '降', start: 1.2, end: 1.4 },
+    { text: '了', start: 1.4, end: 1.6 },
+    { text: '，', start: 1.6, end: 1.7 },
+    { text: '下', start: 1.8, end: 2.0 },
+  ];
+  const extras = normalizeExtraDeletes(
+    [{ startIdx: 1, endIdx: 3, reason: 'oral-slip', text: '下降了' }],
+    4,
+    source,
+  );
+  assert.equal(extras.length, 1);
+  assert.equal(extras[0].start, 1.0);
+  assert.equal(extras[0].end, 1.7);
+});
+
+test('expandDeletesToPunctuation does not swallow a sentence-end period', () => {
+  const words = [
+    { text: '完', start: 1.0, end: 1.2 },
+    { text: '了', start: 1.2, end: 1.4 },
+    { text: '。', start: 1.4, end: 1.5 },
+    { text: '下', start: 1.7, end: 1.9 },
+  ];
+  const out = expandDeletesToPunctuation([{ start: 1.0, end: 1.4, reason: 'llm' }], words);
+  assert.equal(out[0].end, 1.4);
+});
+
+test('an oral-slip startIdx that omits the comma still cuts the comma in the plan', async () => {
+  const transcript = {
+    audio_duration_secs: 4,
+    words: [
+      { text: '平', start: 0.0, end: 0.2, type: 'word' },
+      { text: '台', start: 0.2, end: 0.4, type: 'word' },
+      { text: '就', start: 0.4, end: 0.6, type: 'word' },
+      { text: '下', start: 0.6, end: 0.8, type: 'word' },
+      { text: '降', start: 0.8, end: 1.0, type: 'word' },
+      { text: '了', start: 1.0, end: 1.2, type: 'word' },
+      { text: '，', start: 1.2, end: 1.3, type: 'word' },
+      { text: '下', start: 1.4, end: 1.6, type: 'word' },
+      { text: '架', start: 1.6, end: 1.8, type: 'word' },
+      { text: '了', start: 1.8, end: 2.0, type: 'word' },
+    ],
+  };
+  const plan = planCuts(transcript, { duration: 4 });
+  const out = await refinePlanWithLlm(plan, {
+    env,
+    transcript,
+    fetchImpl: mockChat(JSON.stringify({
+      smooth: true,
+      needsReview: false,
+      reason: '口误改口。',
+      additionalDeletes: [{ startIdx: 3, endIdx: 5, reason: 'oral-slip', text: '下降了' }],
+    })),
+  });
+  assert.equal(out.cleanTranscript.includes('下降了'), false);
+  assert.equal(out.cleanTranscript.includes('，'), false);
+  assert.match(out.cleanTranscript, /平台就下架了/);
 });
