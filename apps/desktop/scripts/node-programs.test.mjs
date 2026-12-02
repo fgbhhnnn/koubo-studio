@@ -43,3 +43,30 @@ test("the app's own scripts that run on its Node import only what is unpacked wi
 test("every agent's adapter is among what the app starts on its Node", () => {
   for (const spec of Object.values(AGENTS)) if (spec.adapter) assert.ok(NODE_ENTRIES.packages.includes(spec.adapter), spec.adapter);
 });
+
+test('NODE_ENTRIES unpacks @koubo/editor and koubo, not the upstream openfilm specifier', () => {
+  assert.ok(NODE_ENTRIES.packages.includes('@koubo/editor'));
+  assert.ok(NODE_ENTRIES.packages.includes('koubo'));
+  assert.ok(!NODE_ENTRIES.packages.includes('openfilm'));
+});
+
+test('nodeProgramFiles finds @koubo/editor and koubo in a staged installer layout with no openfilm alias', () => {
+  const stage = mkdtempSync(join(tmpdir(), 'of-node-programs-koubo-'));
+  try {
+    put(join(stage, 'src/as-node.mjs'), 'export {}\n');
+    put(join(stage, 'src/pi-agent.mjs'), 'export {}\n');
+    pkg(join(stage, 'node_modules/@koubo/editor'), { name: '@koubo/editor', dependencies: { 'playwright-core': '1' } });
+    pkg(join(stage, 'node_modules/playwright-core'), { name: 'playwright-core' });
+    pkg(join(stage, 'node_modules/koubo'), { name: 'koubo', dependencies: { '@koubo/editor': '1', '@koubo/templates': '1' } });
+    pkg(join(stage, 'node_modules/@koubo/templates'), { name: '@koubo/templates' });
+    pkg(join(stage, 'node_modules/@agentclientprotocol/claude-agent-acp'), { name: '@agentclientprotocol/claude-agent-acp' });
+    pkg(join(stage, 'node_modules/@agentclientprotocol/codex-acp'), { name: '@agentclientprotocol/codex-acp' });
+    const found = nodeProgramFiles(stage, NODE_ENTRIES);
+    assert.ok(found.packages.includes('node_modules/@koubo/editor'));
+    assert.ok(found.packages.includes('node_modules/koubo'));
+    assert.ok(found.packages.includes('node_modules/@koubo/templates'));
+    assert.ok(found.packages.includes('node_modules/playwright-core'));
+    assert.ok(!found.packages.some((dir) => dir === 'node_modules/openfilm' || dir.endsWith('/openfilm')));
+    assert.throws(() => nodeProgramFiles(stage, { scripts: [], packages: ['openfilm'] }), /openfilm is not installed in the app/);
+  } finally { rmSync(stage, { recursive: true, force: true }); }
+});

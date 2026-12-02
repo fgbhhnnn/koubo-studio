@@ -4,9 +4,9 @@
  * integrity Electron checks as it reads it.
  *
  * That is the scripts of src/ the app starts on it, with what they import there, and the packages it runs (the
- * `openfilm` package: its CLI and what Studio starts; the agents' adapters), with every package those scripts and
- * packages need: their dependencies, optional ones and peers that are installed, as Node finds each from where it is
- * (its own node_modules first, then the folders above).
+ * `@koubo/editor` package: its CLI and what Studio starts; the product CLI `koubo`; the agents' adapters), with every
+ * package those scripts and packages need: their dependencies, optional ones and peers that are installed, as Node
+ * finds each from where it is (its own node_modules first, then the folders above).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
@@ -14,12 +14,12 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 
 /**
  * What the app starts on its Node: scripts of src/ (agents.mjs: as-node.mjs before each, and OpenFilm's own agent) and
- * packages (the `openfilm` package, whose CLI the agents run and whose scripts Studio starts; the agents' adapters,
- * agents.mjs AGENTS).
+ * packages (the `@koubo/editor` package, whose CLI the agents can fall back to and whose scripts Studio starts; the
+ * product CLI `koubo`; the agents' adapters, agents.mjs AGENTS).
  */
 export const NODE_ENTRIES = Object.freeze({
   scripts: ['src/as-node.mjs', 'src/pi-agent.mjs'],
-  packages: ['openfilm', '@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp'],
+  packages: ['@koubo/editor', 'koubo', '@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp'],
 });
 
 /** The modules a script of ours names: `import … from`, `export … from`, `import '…'` and `import('…')`. */
