@@ -25,6 +25,7 @@ test('the staged installer install uses packed file: tarballs, not pnpm workspac
   assert.match(script, /bundle-plugins\.mjs/);
   assert.doesNotMatch(script, /openfilm: `file:\.\.\/\$\{pack\(protocol\)\}`/);
   assert.doesNotMatch(script, /node_modules\/openfilm\/product\.json/);
+  assert.match(script, /spec\.startsWith\('link:'\)\) delete dependencies\[name\]/);
 });
 
 test('the installer stages a portable Python runtime for the desktop pack target', () => {

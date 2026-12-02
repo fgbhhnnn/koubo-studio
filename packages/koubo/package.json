@@ -25,7 +25,9 @@
   },
   "dependencies": {
     "@koubo/editor": "workspace:*",
-    "@koubo/templates": "workspace:*",
+    "@koubo/templates": "workspace:*"
+  },
+  "devDependencies": {
     "openfilm": "link:../editor"
   }
 }

@@ -122,6 +122,8 @@ const pack = (dir) => execFileSync('npm', ['pack', '--ignore-scripts', '--pack-d
       if (typeof spec === 'string' && spec.startsWith('workspace:')) {
         throw new Error(`Cannot stage ${name}: ${spec} (npm does not understand workspace:). Pack it first.`);
       }
+      /* pnpm `link:` aliases (the `openfilm` test specifier) are not a protocol npm can install */
+      if (typeof spec === 'string' && spec.startsWith('link:')) delete dependencies[name];
     }
 /* npm takes the versions pnpm's lockfile has (locked-versions.mjs): what the tests ran with, not the latest */
 const lockedTree = JSON.parse(execFileSync('pnpm', ['list', '--prod', '--depth', 'Infinity', '--json'], { cwd: desktop, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }))[0];
