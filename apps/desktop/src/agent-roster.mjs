@@ -39,6 +39,7 @@
  *
  * Reads no Electron module, so `node --test` can use it.
  */
+import { resolveStudioLlmEnv } from './koubo-llm-env.mjs';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -646,6 +647,19 @@ export function createRoster(deps) {
         return { id: m.id, name: m.name, api: PI_APIS[m.format], baseUrl: m.baseUrl, keyEnv, model: m.model, levels: [...m.levels], effort: m.effort, ...ownContext(m.context) };
       });
       return { home: join(dataDir, 'agents', 'byok', 'pi'), models: own, model: own[0].id, env };
+    },
+
+    /**
+     * OpenAI-compatible Chat Completions route for talking-head 去废话.
+     * Prefers the first own (BYOK) chat-format model that has a key;
+     * falls back to a signed-in OpenFilm Services account. Never logs the key.
+     */
+    kouboLlmEnv() {
+      return resolveStudioLlmEnv({
+        models: choices.byok?.models || [],
+        keyOf,
+        openfilm: typeof deps.openfilm?.kouboLlmEnv === 'function' ? deps.openfilm.kouboLlmEnv() : null,
+      });
     },
   };
 }

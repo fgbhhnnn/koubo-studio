@@ -1013,6 +1013,10 @@ async function start() {
     home: process.env.HOME || undefined,
     env: process.env,
     log,
+    resolveLlmEnv: () => {
+      try { return roster?.kouboLlmEnv?.() || null; }
+      catch { return null; }
+    },
     openProject: async (folder) => {
       const body = await studioApi('/api/projects', 'POST', { path: folder });
       const project = body?.project ?? null;

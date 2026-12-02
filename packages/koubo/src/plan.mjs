@@ -1,19 +1,27 @@
 /**
  * Rule-based talking-head cut planner.
  *
- * Keep 0.2–0.5s natural pauses between words. Cut fillers (嗯/啊/um…),
- * multi-token stutters, hesitation phrases (including character-split
- * Scribe tokens), false starts / repeated takes, and trim long dead
- * silence down to a short natural pause. Messy recordings with many
- * retakes are flagged for review, but clear repeats and fillers are
- * still cut.
+ * Keep short natural pauses. Cut fillers (嗯/啊/um…), multi-token
+ * stutters, hesitation phrases (including character-split Scribe
+ * tokens), false starts / repeated takes, and trim dead silence:
+ * mid-sentence hesitation gaps more tightly than sentence-end pauses.
+ * Optional audio silences shrink Scribe word spans that swallowed a
+ * breath. Messy recordings are flagged for review, but clear repeats
+ * and fillers are still cut.
  */
 
 export const DEFAULT_PLAN_OPTIONS = Object.freeze({
   naturalPauseMin: 0.3,
   naturalPauseMax: 0.5,
-  longSilence: 0.55,
+  /** Sentence-end (after 。！？): trim gaps longer than this. */
+  longSilence: 0.50,
   keepSilence: 0.24,
+  /** Mid-sentence hesitation (no 。！？ before the gap). */
+  midLongSilence: 0.38,
+  midKeepSilence: 0.14,
+  /** Clamp a 1-character CJK Scribe token that swallowed a breath. */
+  maxCharWordDuration: 0.48,
+  clampedCharWordDuration: 0.32,
   fillerMaxDuration: 0.7,
   falseStartMaxWords: 4,
   falseStartMaxChars: 12,
@@ -45,6 +53,7 @@ const RETAKE_CUES = new Set([
 ]);
 
 const PUNCT_RE = /[。！？!?；;，,、…]+$/;
+const SENTENCE_END_RE = /[。！？!?]+\s*$/;
 
 /**
  * @param {unknown} raw
@@ -297,9 +306,88 @@ export function isSilenceDelete(d) {
   return reason.includes('long-silence') || d?.kind === 'silence';
 }
 
+
+export function isSentenceEndToken(text) {
+  return SENTENCE_END_RE.test(String(text || ''));
+}
+
 /**
- * Trim gaps between kept words (and the edges) longer than longSilence
- * down to keepSilence. Natural 0.2–0.5s pauses are never cut.
+ * Shrink word start/end when an audio-detected silence overlaps a leading
+ * or trailing edge, so a Scribe span that swallowed a breath becomes a
+ * real gap that trimLongSilences can cut. Interior holes become silence
+ * deletes (returned as `.interior`).
+ *
+ * @param {{start:number,end:number,text?:string}[]} words
+ * @param {{start:number,end:number}[]} silences
+ */
+export function shrinkWordsBySilences(words, silences, { minKeep = 0.06 } = {}) {
+  const next = (words || []).map((w) => ({ ...w }));
+  const interior = [];
+  if (!silences?.length) return { words: next, interior };
+  for (const w of next) {
+    const span = w.end - w.start;
+    if (!(span > 0)) continue;
+    for (const s of silences) {
+      const overlapStart = Math.max(w.start, s.start);
+      const overlapEnd = Math.min(w.end, s.end);
+      if (overlapEnd - overlapStart <= 0.02) continue;
+      const coversLead = s.start <= w.start + 0.03 && s.end < w.end - minKeep;
+      const coversTrail = s.end >= w.end - 0.03 && s.start > w.start + minKeep;
+      if (coversLead) {
+        w.start = Math.min(w.end - minKeep, Math.max(w.start, s.end));
+      } else if (coversTrail) {
+        w.end = Math.max(w.start + minKeep, Math.min(w.end, s.start));
+      } else if (s.start > w.start + 0.02 && s.end < w.end - 0.02) {
+        const keep = 0.12;
+        const cutStart = s.start + keep;
+        if (cutStart < s.end - 1e-4) {
+          interior.push({
+            start: cutStart,
+            end: s.end,
+            reason: 'long-silence',
+            kind: 'silence',
+            text: '',
+          });
+        }
+      }
+    }
+    if (w.end <= w.start) w.end = w.start + minKeep;
+  }
+  return { words: next, interior };
+}
+
+/**
+ * ElevenLabs Scribe often stretches a single CJK character across a
+ * preceding breath (e.g. 0.6s for 「么」). Clamp those tokens by
+ * keeping the later part of the span, unless audio silences already
+ * tightened them.
+ */
+export function clampStretchedCjkWords(words, options = DEFAULT_PLAN_OPTIONS) {
+  const maxDur = Number(options.maxCharWordDuration ?? DEFAULT_PLAN_OPTIONS.maxCharWordDuration);
+  const keepDur = Number(options.clampedCharWordDuration ?? DEFAULT_PLAN_OPTIONS.clampedCharWordDuration);
+  return (words || []).map((w) => {
+    const text = String(w.text || '');
+    const dur = w.end - w.start;
+    if (text.length !== 1 || !/[\u3400-\u9fff]/.test(text) || dur <= maxDur + 1e-9) return w;
+    const start = Math.max(w.start, w.end - keepDur);
+    return start < w.end ? { ...w, start } : w;
+  });
+}
+
+function silenceBudget(prevWord, options) {
+  const midLong = options.midLongSilence ?? options.longSilence;
+  const midKeep = options.midKeepSilence ?? options.keepSilence;
+  const sentenceEnd = !prevWord || prevWord.edge === 'start' || prevWord.edge === 'end' || isSentenceEndToken(prevWord.text);
+  if (sentenceEnd) {
+    return { limit: options.longSilence, keep: options.keepSilence };
+  }
+  return { limit: midLong, keep: midKeep };
+}
+
+/**
+ * Trim gaps between kept words (and the edges). Mid-sentence hesitation
+ * gaps use a tighter threshold than pauses after 。！？ so 0.4s stutters
+ * are cleaned while a natural sentence break stays.
  */
 export function trimLongSilences(words, duration, existingDeletes, options = DEFAULT_PLAN_OPTIONS) {
   const silenceDeletes = [];
@@ -321,8 +409,9 @@ export function trimLongSilences(words, duration, existingDeletes, options = DEF
     const gapStart = a.end;
     const gapEnd = b.start;
     const gap = gapEnd - gapStart;
-    if (gap <= options.longSilence + 1e-9) continue;
-    const cutStart = gapStart + options.keepSilence;
+    const budget = silenceBudget(a, options);
+    if (gap <= budget.limit + 1e-9) continue;
+    const cutStart = gapStart + budget.keep;
     if (cutStart < gapEnd - 1e-4) {
       silenceDeletes.push({
         start: cutStart,
@@ -507,14 +596,22 @@ function collectSentenceRetakes(sentences, options) {
 
 /**
  * @param {unknown} transcript
- * @param {Partial<typeof DEFAULT_PLAN_OPTIONS> & { duration?: number }} [opts]
+ * @param {Partial<typeof DEFAULT_PLAN_OPTIONS> & { duration?: number, silences?: {start:number,end:number}[] }} [opts]
  */
 export function planCuts(transcript, opts = {}) {
   const options = { ...DEFAULT_PLAN_OPTIONS, ...opts };
-  const words = normalizeWords(transcript);
+  let words = normalizeWords(transcript);
   const duration = Number.isFinite(opts.duration)
     ? opts.duration
     : (words.length ? Math.max(words[words.length - 1].end, opts.duration || 0) : (opts.duration || 0));
+
+  let interiorSilences = [];
+  if (Array.isArray(options.silences) && options.silences.length) {
+    const shrunk = shrinkWordsBySilences(words, options.silences);
+    words = shrunk.words;
+    interiorSilences = shrunk.interior;
+  }
+  words = clampStretchedCjkWords(words, options);
 
   const fillerDeletes = collectFillerDeletes(words, options);
   const ngramDeletes = collectNgramRepeats(words, fillerDeletes, options);
@@ -537,10 +634,10 @@ export function planCuts(transcript, opts = {}) {
     });
   }
 
-  const appliedWordDeletes = mergeRanges([...fillerDeletes, ...structuralDeletes]);
+  const appliedWordDeletes = mergeRanges([...fillerDeletes, ...structuralDeletes, ...interiorSilences]);
   const silenceDeletes = trimLongSilences(words, duration, appliedWordDeletes, options);
 
-  const deleteEvents = [...fillerDeletes, ...structuralDeletes, ...silenceDeletes]
+  const deleteEvents = [...fillerDeletes, ...structuralDeletes, ...interiorSilences, ...silenceDeletes]
     .sort((a, b) => a.start - b.start || a.end - b.end);
   const deletes = mergeRanges(deleteEvents);
   const keptWords = words.filter((w) => !coveredBy(deletes, w));
@@ -557,6 +654,8 @@ export function planCuts(transcript, opts = {}) {
       naturalPauseMax: options.naturalPauseMax,
       longSilence: options.longSilence,
       keepSilence: options.keepSilence,
+      midLongSilence: options.midLongSilence,
+      midKeepSilence: options.midKeepSilence,
       sentenceRepeatSimilarity: options.sentenceRepeatSimilarity,
       sentenceRepeatGap: options.sentenceRepeatGap,
       falseStartMaxChars: options.falseStartMaxChars,

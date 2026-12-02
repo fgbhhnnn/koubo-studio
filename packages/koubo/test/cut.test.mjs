@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { buildFilterComplex, cutMedia, writeConcatList, padKeepRanges, DEFAULT_CUT_PAD } from '../src/cut.mjs';
+import { buildFilterComplex, cutMedia, writeConcatList, padKeepRanges, DEFAULT_CUT_PAD, parseSilencedetect } from '../src/cut.mjs';
 
 test('buildFilterComplex concatenates keep ranges for A/V', () => {
   const filter = buildFilterComplex([{ start: 0, end: 0.5 }, { start: 1.5, end: 2 }], { hasVideo: true, hasAudio: true });
@@ -56,13 +56,46 @@ test('cutMedia keeps the selected ranges of a short synthetic clip', async () =>
 });
 
 test('padKeepRanges adds a tiny pad into the deleted gap and never overlaps a neighbour', () => {
+  const pad = 0.03;
   const padded = padKeepRanges(
     [{ start: 1, end: 2 }, { start: 3, end: 4 }],
-    { pad: 0.03, duration: 5 },
+    { pad, duration: 5 },
   );
-  assert.equal(padded[0].start, 1 - DEFAULT_CUT_PAD);
-  assert.ok(Math.abs(padded[0].end - 2.03) < 1e-9);
-  assert.ok(Math.abs(padded[1].start - 2.97) < 1e-9);
+  assert.equal(padded[0].start, 1 - pad);
+  assert.ok(Math.abs(padded[0].end - (2 + pad)) < 1e-9);
+  assert.ok(Math.abs(padded[1].start - (3 - pad)) < 1e-9);
   assert.ok(padded[0].end <= padded[1].start + 1e-9);
-  assert.equal(padded[1].end, 4.03);
+  assert.equal(padded[1].end, 4 + pad);
+  assert.ok(DEFAULT_CUT_PAD <= 0.02, 'default pad stays small so silence is not put back');
+});
+
+test('padKeepRanges does not pad into a silence-only gap', () => {
+  const padded = padKeepRanges(
+    [{ start: 1, end: 2 }, { start: 2.4, end: 3.4 }],
+    { pad: 0.03, duration: 5, silences: [{ start: 2, end: 2.4, reason: 'long-silence', kind: 'silence' }] },
+  );
+  assert.equal(padded[0].end, 2);
+  assert.equal(padded[1].start, 2.4);
+  // leading/trailing edges that are not silence still pad
+  assert.ok(Math.abs(padded[0].start - 0.97) < 1e-9);
+  assert.ok(Math.abs(padded[1].end - 3.43) < 1e-9);
+});
+
+test('buildFilterComplex can add a short audio fade at each cut', () => {
+  const filter = buildFilterComplex([{ start: 0, end: 0.5 }], { hasVideo: false, hasAudio: true, fade: 0.01 });
+  assert.match(filter, /afade=t=in:st=0:d=0\.0100/);
+  assert.match(filter, /afade=t=out:st=0\.4900:d=0\.0100/);
+});
+
+test('parseSilencedetect reads ffmpeg silence_start/end lines', () => {
+  const rows = parseSilencedetect(`
+[silencedetect @ 0] silence_start: 1.20
+[silencedetect @ 0] silence_end: 1.80 | silence_duration: 0.60
+[silencedetect @ 0] silence_start: 4.00
+[silencedetect @ 0] silence_end: 4.40 | silence_duration: 0.40
+`);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].start, 1.2);
+  assert.equal(rows[0].end, 1.8);
+  assert.equal(rows[1].duration, 0.4);
 });

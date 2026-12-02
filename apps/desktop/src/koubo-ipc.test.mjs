@@ -169,3 +169,92 @@ test('openProjectRetry returns the project on a later try', async () => {
   assert.equal(project?.id, 'p2');
   assert.equal(n, 2);
 });
+
+
+test('runDesktopIngest uses Studio BYOK chat credentials when llm.env is absent', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'koubo-llm-run-'));
+  try {
+    const file = join(root, 'talk.mp4');
+    await writeFile(file, 'x');
+    const library = join(root, 'library');
+    await mkdir(library);
+    const seen = {};
+    const result = await runDesktopIngest({
+      video: file,
+      title: '口播精剪',
+      saveKey: false,
+    }, {
+      home: join(root, 'home-without-llm-env'),
+      env: { PATH: '/bin' },
+      resolveLlmEnv: () => ({
+        apiKey: 'sk-studio-should-not-leak',
+        baseUrl: 'https://sub.lllltt.com/v1',
+        model: 'gpt-4.1',
+        source: 'byok',
+      }),
+      studioApi: async () => ({ projects: { path: library } }),
+      openProject: async (outDir) => ({ id: 'proj-llm', path: outDir }),
+      ingest: async (opts) => {
+        seen.env = {
+          hasKey: Boolean(opts.env.KOUBO_LLM_API_KEY),
+          key: opts.env.KOUBO_LLM_API_KEY,
+          baseUrl: opts.env.KOUBO_LLM_BASE_URL,
+          model: opts.env.KOUBO_LLM_MODEL,
+        };
+        return { outDir: opts.outDir, film: join(opts.outDir, 'film.html'), templateId: 'classic-performance', templateSource: 'auto', needsReview: false };
+      },
+      sender: { send: () => {} },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(seen.env.hasKey, true);
+    assert.equal(seen.env.key, 'sk-studio-should-not-leak');
+    assert.equal(seen.env.baseUrl, 'https://sub.lllltt.com/v1');
+    assert.equal(seen.env.model, 'gpt-4.1');
+    assert.doesNotMatch(JSON.stringify(result), /sk-studio-should-not-leak/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('runDesktopIngest does not overwrite an explicit llm.env key', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'koubo-llm-keep-'));
+  try {
+    const file = join(root, 'talk.mp4');
+    await writeFile(file, 'x');
+    const library = join(root, 'library');
+    await mkdir(library);
+    let env;
+    await runDesktopIngest({
+      video: file,
+      title: '口播',
+      saveKey: false,
+    }, {
+      home: join(root, 'home'),
+      env: {
+        KOUBO_LLM_API_KEY: 'sk-file-key',
+        KOUBO_LLM_BASE_URL: 'https://file.example/v1',
+        KOUBO_LLM_MODEL: 'file-model',
+      },
+      resolveLlmEnv: () => ({
+        apiKey: 'sk-studio-other',
+        baseUrl: 'https://sub.lllltt.com/v1',
+        model: 'gpt-4.1',
+        source: 'byok',
+      }),
+      studioApi: async () => ({ projects: { path: library } }),
+      openProject: async (outDir) => ({ id: 'p', path: outDir }),
+      ingest: async (opts) => {
+        env = opts.env;
+        return { outDir: opts.outDir, film: join(opts.outDir, 'film.html'), templateId: 'classic-performance', templateSource: 'auto', needsReview: false };
+      },
+      sender: { send: () => {} },
+    });
+    assert.equal(env.KOUBO_LLM_API_KEY, 'sk-file-key');
+    assert.equal(env.KOUBO_LLM_BASE_URL, 'https://file.example/v1');
+    assert.equal(env.KOUBO_LLM_MODEL, 'file-model');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

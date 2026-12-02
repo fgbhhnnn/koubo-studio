@@ -15,6 +15,68 @@ import { normalizeWords, recomputePlanFromDeletes } from './plan.mjs';
 
 export { hasLlmKey };
 
+/**
+ * How many extra cuts / seconds the LLM pass added on top of the rule plan.
+ */
+export function llmCutStats(rulePlan, nextPlan) {
+  const extraSeconds = Math.max(0, Number(rulePlan?.cleanDuration || 0) - Number(nextPlan?.cleanDuration || 0));
+  const ruleN = (rulePlan?.deleteEvents || rulePlan?.deletes || []).length;
+  const nextN = (nextPlan?.deleteEvents || nextPlan?.deletes || []).length;
+  return {
+    extraCount: Math.max(0, nextN - ruleN),
+    extraSeconds: Number(extraSeconds.toFixed(2)),
+  };
+}
+
+/**
+ * A user-facing progress line after the LLM step. Never includes secrets.
+ */
+export function describeLlmStep(plan) {
+  const llm = plan?.llm || {};
+  const extraCount = Number(llm.extraCount ?? llm.extraDeletes ?? 0);
+  const extraSeconds = Number(llm.extraSeconds ?? 0);
+  if (llm.used && llm.reason !== 'unparsed') {
+    return {
+      kind: 'used',
+      message: `大模型逐词复核完成：新增裁掉 ${extraCount} 处（共裁掉 ${extraSeconds.toFixed(1)} 秒）`,
+    };
+  }
+  if (llm.reason === 'no-key' || llm.reason === 'no-base-url') {
+    return {
+      kind: 'skipped',
+      message: '未检测到可用的大模型配置，本次仅使用本地规则去废话（可在「模型」里配置 OpenAI 兼容接口后启用逐词精剪）',
+    };
+  }
+  if (llm.reason === 'error' || llm.reason === 'unparsed' || (llm.used === false && llm.reason && llm.reason !== 'no-key' && llm.reason !== 'no-base-url')) {
+    const why = sanitizeErrorBody(llm.message || llm.status || llm.note || llm.reason || 'error');
+    return {
+      kind: 'error',
+      message: `大模型逐词复核失败（${why}），已回退到本地规则`,
+    };
+  }
+  return {
+    kind: 'skipped',
+    message: '未检测到可用的大模型配置，本次仅使用本地规则去废话（可在「模型」里配置 OpenAI 兼容接口后启用逐词精剪）',
+  };
+}
+
+/** Public llm status for plan.json / workflow.json (no secrets). */
+export function publicLlmStatus(llm) {
+  if (!llm || typeof llm !== 'object') return { used: false };
+  return {
+    used: Boolean(llm.used),
+    reason: llm.reason || (llm.used ? 'ok' : 'no-key'),
+    ...(llm.model ? { model: String(llm.model) } : {}),
+    ...(llm.note ? { note: String(llm.note).slice(0, 400) } : {}),
+    ...(llm.status ? { status: String(llm.status) } : {}),
+    ...(llm.message ? { message: sanitizeErrorBody(llm.message) } : {}),
+    extraCount: Number(llm.extraCount ?? llm.extraDeletes ?? 0),
+    extraSeconds: Number(llm.extraSeconds ?? 0),
+  };
+}
+
+
+
 export const LLM_WORD_WINDOW = 500;
 export const LLM_WORD_OVERLAP = 80;
 export const LLM_MAX_TOKENS = 4096;
@@ -24,11 +86,12 @@ const SYSTEM = `你是口播剪辑顾问。你会看到带逐词时间码和词�
 硬性规则：
 - 时间码都是源视频秒数；词序号是 0 起的源词下标，闭区间。
 - 删除时优先给出 startIdx 与 endIdx（闭区间）。系统会把它们对齐到这些词的精确起止时间，不要自己估算秒数。也可以同时给 start/end 秒数。
-- 词与词之间 0.2～0.5 秒的自然停顿必须保留，不要当成卡顿去剪。
+- 句号（。！？）之后 0.2～0.5 秒的自然换气必须保留，不要当成卡顿去剪。
 - 必须主动标出这些应删内容（即使整段口播 NG 很多、比较乱，也不要放弃不剪）：
   1. NG 重来 / 重复句 / 只说了一半的假开头：只保留最后一次完整、最好的那遍，删掉前面中断或重复的遍，以及「不对/重来/再来/算了」这类重来标记。
   2. 口吃和叠词，例如「这个这个」「就是就是」「我我我想说」。
   3. 口头禅和犹豫停顿：嗯、啊、呃、额，以及作为拖延而不是句法成分的「那个」「就是」。
+  4. 句中犹豫：说话人停下来想、然后重说或稍改措辞（「就是说…就是那个…」「我们可以…其实可以…」），以及停顿前一两个词的假开头。只保留最后完整的说法。
 - 不要删正常叙事、完整句子，或作为语法一部分的「就是/然后」。
 - needsReview 只是提示标记：仅当内容真正语无伦次、需要改结构或重排时设为 true。即使 needsReview 为 true，也必须把上面这些明显该剪的片段写进 additionalDeletes，不要因为 NG 多就输出空删除。
 - 只返回一个 JSON 对象，不要 Markdown，不要解释。
@@ -280,12 +343,15 @@ function applyVerdict(plan, verdict, transcript, model, sourceWords) {
   const events = [...(plan.deleteEvents || plan.deletes || []), ...extras];
   next = recomputePlanFromDeletes(next, events, words);
   next.engine = 'rules+llm';
+  const stats = llmCutStats(plan, next);
   next.llm = {
     used: true,
     reason: needsReview ? 'review' : 'ok',
     model,
     note: reason,
     extraDeletes: extras.length,
+    extraCount: stats.extraCount,
+    extraSeconds: stats.extraSeconds,
   };
   return next;
 }
