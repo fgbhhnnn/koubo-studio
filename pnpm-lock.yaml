@@ -52,9 +52,6 @@ importers:
       koubo:
         specifier: workspace:*
         version: link:../../packages/koubo
-      openfilm:
-        specifier: link:../../packages/editor
-        version: link:../../packages/editor
       undici:
         specifier: 8.12.2
         version: 8.12.2
@@ -95,6 +92,9 @@ importers:
       lucide-react:
         specifier: ^0.469.0
         version: 0.469.0(react@19.3.0)
+      openfilm:
+        specifier: link:../../packages/editor
+        version: link:../../packages/editor
       pe-library:
         specifier: 2.0.1
         version: 2.0.1
@@ -276,6 +276,7 @@ importers:
       '@koubo/templates':
         specifier: workspace:*
         version: link:../templates
+    devDependencies:
       openfilm:
         specifier: link:../editor
         version: link:../editor
