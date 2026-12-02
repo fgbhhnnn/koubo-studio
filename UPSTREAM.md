@@ -7,7 +7,7 @@ Koubo Studio 是一个独立产品：编辑器、口播管线、模板和桌面�
 ## OpenFilm（MIT）
 
 - 仓库：https://github.com/openfilm/openfilm
-- 找齐版本：`0.4.1`，commit `c386aeb789f32e065f988eeb47fb7615cee07619`（`c386aeb`，说明为 Desktop conversation undo fix #542）
+- 对齐版本：`0.5.2`，commit `da554f0958bf5fb66f006af530be02cf3a6bd0ec`（`da554f09`，说明为 OpenFilm 0.5.2 #554）。上一档是 `0.4.1` / `c386aeb789f32e065f988eeb47fb7615cee07619`。
 - 本仓库保留 OpenFilm 的 `LICENSE` 与 `TRADEMARK.md`。按商标说明：可以写「基于 OpenFilm 格式」，但不能把本产品叫做 OpenFilm，也不能使用官方 logo 冒充官方发行。本仓库不改名重发官方安装包，也不向 npm 发布名为 `openfilm` 的包。
 
 源码已收进本仓库的模块，不再以「外部 OpenFilm 引擎 + 包装脚本」的方式对接：
@@ -19,6 +19,8 @@ Koubo Studio 是一个独立产品：编辑器、口播管线、模板和桌面�
 对外可见的产品名、窗口标题、默认数据目录（`~/.koubo`、`Videos/Koubo/Projects`）和用户命令是 `koubo`。
 
 工程文件仍使用 OpenFilm 格式（`film.html`、`.film/`、`window.film.frame(t)`）。插件 import map、技能 uid、部分引擎环境变量（`OPENFILM_*`）暂时保留，说明见 `packages/editor/COMPAT.md` 与 `docs/architecture.md`。用户路径同时认 `KOUBO_*` 与 `OPENFILM_*`。
+
+OpenFilm 0.5.0–0.5.2 合入时的结构变化：官方技能改为顶层 `plugins/`（`film` / `look` / `render` / `host` 在 `plugins/film/lib/`），编辑器 `launch()` 在 `packages/editor/src/browser.mjs`，桌面端自带独立 Node（不再依赖 Electron RunAsNode）。Koubo 的口播技能仍在 `packages/editor/manual/talking/`，由 `plugins/cut` 声明依赖；`@koubo/editor` 对 `film-doc` / `look` / `render` / `host` / `cli` 的入口通过 `packages/editor/compat/` 继续导出。
 
 ## adu-motion-video（MIT）
 

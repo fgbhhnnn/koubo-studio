@@ -1,7 +1,7 @@
 /**
  * The `koubo` command the chat's agents run: this app's copy, so the Studio it finds is the one in the window, at the
  * version the window runs. A small script in the app's data folder, put first on the agents' PATH; it runs the product
- * CLI (`koubo`, packages/koubo) with the app's own Node (Electron as Node). Reads no Electron module.
+ * CLI (`koubo`, packages/koubo) with the app's own Node (node-runtime.mjs). Reads no Electron module.
  *
  * A same-target `openfilm` shim is also written, so format skills that still say `openfilm look` keep working.
  * COMPAT: remove the shim once those skills have been rewritten to `koubo`.
@@ -13,10 +13,10 @@
  * with the person's ffmpeg and their own browsers, as in their terminal.
  */
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { nodeBinary } from './node-runtime.mjs';
+import { nodeRuntime } from './node-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -35,18 +35,24 @@ export const openfilmCli = kouboCli;
 
 const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-/** The script's text: Electron as Node, running the CLI with whatever it was given, with the app's ffmpeg and `env`. */
+/**
+ * The script's text: the app's Node (`node`, node-runtime.mjs: the program, and what its environment needs to be Node)
+ * running the CLI with whatever it was given, with the app's ffmpeg and `env`.
+ * @param {{ command: string, env: Record<string, string> }} node @param {string} cli
+ */
 export function commandScript(node, cli, { ffmpeg = null, env = {} } = {}) {
-  const set = [...Object.entries(env).map(([k, v]) => `${k}=${sq(v)}`), ...(ffmpeg ? [`PATH=${sq(ffmpeg)}:"$PATH"`] : [])];
-  return `#!/bin/sh\n# Koubo Studio's copy of the koubo command (written by the app; changes are lost)\n${set.map((s) => `${s} `).join('')}ELECTRON_RUN_AS_NODE=1 OPENFILM_NO_UPDATE_CHECK=1 exec ${sq(node)} ${sq(cli)} "$@"\n`;
+  const set = [...Object.entries(env).map(([k, v]) => `${k}=${sq(v)}`), ...(ffmpeg ? [`PATH=${sq(ffmpeg)}:"$PATH"`] : []),
+    ...Object.entries(node.env).map(([k, v]) => `${k}=${sq(v)}`)];
+  return `#!/bin/sh\n# Koubo Studio's copy of the koubo command (written by the app; changes are lost)\n${set.map((s) => `${s} `).join('')}OPENFILM_NO_UPDATE_CHECK=1 exec ${sq(node.command)} ${sq(cli)} "$@"\n`;
 }
 
-/** The same for Windows: a `.cmd` (what a command line there finds as `koubo`). */
+/** The same for Windows: a `.cmd` (what a command line there finds as `koubo`). @param {{ command: string, env: Record<string, string> }} node @param {string} cli */
 export function commandScriptWindows(node, cli, { ffmpeg = null, env = {} } = {}) {
   // Inside `set "K=V"` quotes cmd already takes & | < > ^ literally; only % needs doubling.
   const esc = (v) => String(v).replace(/%/g, '%%');
-  const set = [...Object.entries(env).map(([k, v]) => `set "${k}=${esc(v)}"\r\n`), ...(ffmpeg ? [`set "PATH=${esc(ffmpeg)};%PATH%"\r\n`] : [])];
-  return `@echo off\r\nrem Koubo Studio's copy of the koubo command (written by the app; changes are lost)\r\nsetlocal\r\n${set.join('')}set ELECTRON_RUN_AS_NODE=1\r\nset OPENFILM_NO_UPDATE_CHECK=1\r\n"${esc(node)}" "${esc(cli)}" %*\r\n`;
+  const set = [...Object.entries(env).map(([k, v]) => `set "${k}=${esc(v)}"\r\n`), ...(ffmpeg ? [`set "PATH=${esc(ffmpeg)};%PATH%"\r\n`] : []),
+    ...Object.entries(node.env).map(([k, v]) => `set "${k}=${esc(v)}"\r\n`)];
+  return `@echo off\r\nrem Koubo Studio's copy of the koubo command (written by the app; changes are lost)\r\nsetlocal\r\n${set.join('')}set OPENFILM_NO_UPDATE_CHECK=1\r\n"${esc(node.command)}" "${esc(cli)}" %*\r\n`;
 }
 
 /**
@@ -65,7 +71,7 @@ export function openfilmCommand(bin, platform = process.platform) {
  * command's PATH; `env`: what else it runs with. It names itself by its whole path (OPENFILM_RUN, openfilmCommand) in
  * all it prints, the system prompt too.
  */
-export function installOpenfilmCommand(dir, { node = nodeBinary(), platform = process.platform, ffmpeg = null, env = {} } = {}) {
+export function installOpenfilmCommand(dir, { node = nodeRuntime(), platform = process.platform, ffmpeg = null, env = {} } = {}) {
   const bin = join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
   const cli = kouboCli();

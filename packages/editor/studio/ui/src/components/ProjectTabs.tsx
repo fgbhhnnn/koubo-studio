@@ -1,19 +1,19 @@
 /** The desktop's projects as a continuous tab strip. Only a tab has a context menu; the empty title bar stays quiet. */
 import React from 'react';
-import { Clapperboard, FolderOpen, Image, Pencil, Plus, X } from 'lucide-react';
-import { api, ApiError } from '@/api';
+import { Clapperboard, FolderOpen, Pencil, Plus, X } from 'lucide-react';
+import { api } from '@/api';
 import { useT } from '@/i18n';
 import { studioHost, type HostTab } from '@/lib/host';
+import { renameProjectError } from '@/lib/rename-error';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu';
 import { useHostTabs } from './ProjectCard';
 import { Toast, useToast } from './Toast';
 import styles from './ProjectTabs.module.css';
 
-export function ProjectTabs({ current, onProjects, onRenameCurrent, onCoverCurrent }: {
+export function ProjectTabs({ current, onProjects, onRenameCurrent }: {
   current?: React.ReactNode;
   onProjects: () => void;
   onRenameCurrent?: () => void;
-  onCoverCurrent?: () => void;
 }) {
   const t = useT();
   const host = studioHost?.tabs;
@@ -40,16 +40,12 @@ export function ProjectTabs({ current, onProjects, onRenameCurrent, onCoverCurre
       const project = await api.rename(editing.tab.projectId, name);
       await host?.retitle?.(editing.tab.id, project.name);
     } catch (e) {
-      toast.showError(e instanceof ApiError && e.body.code === 'agent-running' ? t('projects.agentRunningRename')
-        : e instanceof ApiError && e.body.code === 'export-running' ? t('projects.exportRunningRename')
-        : e instanceof ApiError && e.body.code === 'folder-busy' ? t('projects.folderBusyRename')
-        : e instanceof ApiError && e.status === 409 ? t('projects.renameTaken').replace('{name}', name) : t('project.renameFailed'));
+      toast.showError(renameProjectError(e, name, t));
     }
   };
   const target = tabs.find(tab => tab.id === context?.id);
   const entries: ContextMenuEntry[] = target && host ? [
     { id: 'rename', icon: <Pencil size={14} />, label: t('projectMenu.rename'), onSelect: () => beginRename(target) },
-    { id: 'cover', icon: <Image size={14} />, label: t('switcher.cover'), disabled: target.id !== self || !onCoverCurrent, hint: t('projectTabs.coverCurrent'), onSelect: onCoverCurrent },
     { id: 'reveal', icon: <FolderOpen size={14} />, label: t('switcher.reveal'), onSelect: () => { void api.revealProject(target.projectId).catch(() => toast.showError(t('projectTabs.revealFailed'))); } },
   ] : [];
 
