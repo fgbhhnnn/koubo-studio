@@ -518,12 +518,13 @@ export function ProjectsPopover({
   const folderHeld = pendingFolder ? (folderCounts(lib.projects, lib.folders)[pendingFolder.id] ?? 0) : 0;
 
   /* in the desktop sidebar's page: the page's frame (components/SidePage), whose bar the projects draw (ProjectsView);
-     the ways to start are New's menu at the bar's end, and the cards of the empty page (ProjectStarts) */
+     the ways to start are the 口播 button and New's menu at the bar's end, and the cards of the empty page (ProjectStarts) */
   const framed = (node: React.ReactNode) => !embedded ? node : (
     <SidePageFrame kind="projects" data={{ 'data-projects-page': '' }}>{node}</SidePageFrame>
   );
   const ways: ProjectStartWays = {
     busy: busy !== null, onNew: () => void newProject(null), onFolder: () => void openFolder(), onGitHub: () => setGithub({}),
+    ...(kouboWizard.available ? { onKouboIngest: () => kouboWizard.setOpen(true) } : {}),
   };
 
   const content = (
